@@ -1,0 +1,469 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Arrays in a PLC</title>
+<style>
+/* Layout idea: one 16:9 cartoon stage. A PLC reads a row of pigeonholes by index and lights lamps; the memory strip underneath shows where each element sits. Control bar under it. */
+:root{
+  --page:#dfe9ee;
+  --ink:#1c2a35;
+  --muted:#5f7280;
+  --accent:#0f9d9a;
+  color-scheme:light;
+}
+html,body{margin:0;padding:0;background:var(--page);color:var(--ink);
+  font-family:"Trebuchet MS","Segoe UI",system-ui,sans-serif}
+body{display:flex;flex-direction:column;align-items:center;gap:12px;padding:16px;box-sizing:border-box}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.stage{width:100%;max-width:1280px;border-radius:18px;overflow:hidden;box-shadow:0 6px 24px rgba(28,42,53,.18);background:#eaf4f8}
+svg{display:block;width:100%;height:auto}
+.bar{width:100%;max-width:1280px;display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px}
+.seg{display:flex;border-radius:10px;overflow:hidden;border:2px solid var(--ink)}
+button,select{font:inherit;color:var(--ink)}
+.seg button{border:0;background:#fff;padding:8px 14px;cursor:pointer;font-weight:700}
+.seg button[aria-pressed="true"]{background:var(--ink);color:#fff}
+.btn{border:2px solid var(--ink);background:#fff;border-radius:10px;padding:7px 14px;cursor:pointer;font-weight:700;min-width:92px}
+.btn:hover{background:#f3f8fa}
+select{border:2px solid var(--ink);background:#fff;border-radius:10px;padding:7px 8px}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.scrub{flex:1 1 220px;display:flex;align-items:center;gap:10px;min-width:220px}
+.scrub input{flex:1;accent-color:var(--accent)}
+.time{font-variant-numeric:tabular-nums;color:var(--muted);min-width:78px;text-align:right}
+.note{width:100%;max-width:1280px;font-size:14px;line-height:1.5;color:var(--muted);margin:0}
+body.capture{padding:0;gap:0;background:#eaf4f8}
+body.capture .stage{max-width:none;border-radius:0;box-shadow:none}
+body.capture .bar,body.capture .note{display:none}
+body.embed{padding:0;gap:0;height:100vh;justify-content:flex-start;overflow:hidden;background:#eaf4f8}
+body.embed .stage{max-width:none;width:min(100vw,calc((100vh - 54px)*16/9));border-radius:0;box-shadow:none}
+body.embed .bar{max-width:none;padding:7px 12px;box-sizing:border-box;gap:8px 12px}
+body.embed .note{display:none}
+@media (max-width:560px){ .btn{min-width:0} }
+</style>
+</head>
+<body>
+<h1 class="sr">Arrays in a PLC: a row of tags under one name</h1>
+<div class="stage"><svg id="scene" viewBox="0 0 1280 720" role="img" aria-label="Cartoon of a PLC reading one element of an array by its index and lighting a lamp, with the memory layout of the array underneath"></svg></div>
+
+<div class="bar" id="bar">
+  <div class="seg" role="group" aria-label="Scenario">
+    <button id="scA" type="button" aria-pressed="true">Read by index</button>
+    <button id="scB" type="button" aria-pressed="false">Count from zero</button>
+    <button id="scC" type="button" aria-pressed="false">Same size</button>
+  </div>
+  <button class="btn" id="play" type="button">Play</button>
+  <button class="btn" id="restart" type="button">Restart</button>
+  <label for="spd" class="time" style="min-width:0">Speed</label>
+  <select id="spd"><option value="0.5">0.5x</option><option value="1" selected>1x</option><option value="1.5">1.5x</option><option value="2">2x</option></select>
+  <div class="scrub"><input id="scrub" type="range" min="0" max="22" step="0.05" value="0" aria-label="Position in the animation"><span class="time" id="clock">0.0 s</span></div>
+</div>
+<p class="note">The tune and the record values are made up for teaching. Sizes are the ones Logix and Siemens use for INT (2 bytes) and DINT (4 bytes), and the record is three DINTs. How a controller lays an array out in memory is internal to it, so read the byte strip as a picture of the idea, not a memory dump. What a controller does when an index runs past the end is not shown here, because it depends on the controller and the instruction.</p>
+
+<script>
+(function(){
+"use strict";
+var NS="http://www.w3.org/2000/svg";
+var svg=document.getElementById("scene");
+var C={ink:"#1c2a35",muted:"#5f7280",plc:"#3a6fe0",plcD:"#2b55b8",alarm:"#e2373f",wood:"#e6d1a4",woodD:"#b99a62",hi:"#f08a1c"};
+var LAMP=[{v:1,c:"#e2373f"},{v:2,c:"#2f9e44"},{v:4,c:"#3a6fe0"},{v:8,c:"#f2a50c"}];
+var MONO='ui-monospace,Menlo,Consolas,"DejaVu Sans Mono",monospace';
+function el(tag,attrs,parent){var e=document.createElementNS(NS,tag);for(var k in attrs){if(attrs[k]!==undefined)e.setAttribute(k,attrs[k]);}if(parent)parent.appendChild(e);return e;}
+function txt(p,x,y,s,size,fill,o){o=o||{};var t=el("text",{x:x,y:y,"font-size":size,fill:fill,"font-weight":o.weight||"400","text-anchor":o.anchor||"start","font-family":o.font||""},p);t.textContent=s;return t;}
+function lerp(a,b,p){return a+(b-a)*p;}
+function clamp(v,a,b){return Math.max(a,Math.min(b,v));}
+function ease(p){p=clamp(p,0,1);return p*p*(3-2*p);}
+
+/* ------------------------------------------------------------ data */
+var TUNE=[1,4,2,2,8,1,4,8];
+var RECS=[{s:1041,t:2,r:1},{s:1042,t:1,r:1},{s:1043,t:3,r:0},{s:1044,t:2,r:1}];
+var SPEC={
+  dint:{name:"Pattern",type:"DINT",n:8,size:4,vals:TUNE},
+  int_:{name:"Pattern",type:"INT",n:8,size:2,vals:TUNE},
+  rec:{name:"Part",type:"PartRec",n:4,size:12,recs:RECS}
+};
+
+/* ------------------------------------------------------------ scenarios: state at time t */
+var STEP=2.2,T0=1.6;
+function stateA(t){
+  var s={spec:SPEC.dint,idx:null,vis:8,hi:-1,flights:[],lamps:[0,0,0,0],plc:"think",
+    r2:"",form1:"",form2:"",beyond:false,pointer:true};
+  var k=Math.floor((t-T0)/STEP);
+  if(t<T0){ s.idx=0; s.pointer=t>0.6; s.r2="waiting for the first read"; s.plc="happy"; return s; }
+  k=clamp(k,0,7);
+  var tk=T0+k*STEP, prev=k>0?k-1:0;
+  s.idx=(k>0)?lerp(prev,k,ease((t-tk)/0.5)):0;
+  var vk=TUNE[k];
+  if(t>=tk+0.5){ s.r2="StepIdx = "+k+", so Pattern["+k+"] = "+vk; }
+  else s.r2=k>0?"StepIdx = "+prev+", so Pattern["+prev+"] = "+TUNE[prev]:"";
+  var fl=(t-(tk+0.5))/0.7;
+  if(fl>0&&fl<1)s.flights.push({box:k,v:vk,p:fl});
+  var li=LAMP.map(function(l){return l.v;}).indexOf(vk);
+  if(t>=tk+1.2&&t<tk+2.1)s.lamps[li]=1;
+  s.hi=(t>=tk+0.5)?k:-1;
+  var fi=Math.round(s.idx);
+  s.form1="StepIdx = "+fi+":   offset = "+fi+" × 4 = "+(fi*4);
+  s.form2="element "+fi+" sits at bytes "+(fi*4)+" to "+(fi*4+3);
+  s.plc=(t>=tk+0.5&&t<tk+1.8)?"happy":"think";
+  return s;
+}
+function stateB(t){
+  var s={spec:SPEC.dint,idx:null,vis:0,hi:-1,flights:[],lamps:[0,0,0,0],plc:"think",r2:"",form1:"",form2:"",
+    beyond:false,pointer:false,brackets:false,hiPulse:-1};
+  s.vis=clamp((t-0.5)/0.3,0,8);
+  if(t<3.2){s.plc="think";return s;}
+  s.brackets=true;
+  s.plc="happy";
+  if(t>=3.4&&t<5.3){s.hiPulse=0;}
+  if(t>=5.4&&t<7.7){s.hiPulse=7;}
+  var pt=t-10.2;
+  s.pointer=t>=7.7;
+  if(t<10.2){ s.idx=(t<7.7)?0:lerp(0,7,ease((t-7.7)/2.2)); s.r2="StepIdx = "+Math.round(s.idx)+", so Pattern["+Math.round(s.idx)+"] = "+TUNE[Math.round(s.idx)]; s.hi=Math.round(s.idx); }
+  else{
+    s.idx=lerp(7,8,ease(pt/0.9));
+    if(pt>=0.9){s.beyond=true;s.plc="worry";s.r2="StepIdx = 8, so Pattern[8] = ?";}
+    else{s.r2="StepIdx = 7, so Pattern[7] = 8";s.hi=7;}
+  }
+  var fi=Math.round(s.idx);
+  if(t>=7.7){
+    s.form1="StepIdx = "+fi+":   offset = "+fi+" × 4 = "+(fi*4);
+    s.form2=(fi>=8)?"byte 32 is the first byte after the array":"element "+fi+" sits at bytes "+(fi*4)+" to "+(fi*4+3);
+  }
+  return s;
+}
+function stateC(t){
+  var spec=t<8?SPEC.dint:(t<15?SPEC.int_:SPEC.rec);
+  var t0=t<8?0:(t<15?8:15);
+  var s={spec:spec,idx:null,vis:spec.n,hi:-1,flights:[],lamps:[0,0,0,0],plc:"think",r2:"",form1:"",form2:"",beyond:false,pointer:false,fields:false};
+  var want=(spec===SPEC.rec)?2:5;
+  var tt=t-t0;
+  s.vis=clamp((tt-0.1)/0.25*1,0,spec.n);
+  if(tt<0.4)s.vis=spec.n*clamp(tt/0.4,0,1);
+  if(tt>=2.4){
+    s.pointer=true;
+    s.idx=(tt<3.0)?lerp(0,want,ease((tt-2.4)/0.6)):want;
+    s.hi=(tt>=3.0)?want:-1;
+    if(tt>=3.0){
+      var sz=spec.size;
+      s.form1="offset = "+want+" × "+sz+" = "+(want*sz);
+      s.form2="element "+want+" sits at bytes "+(want*sz)+" to "+(want*sz+sz-1);
+      s.plc="happy";
+      if(spec===SPEC.rec)s.fields=true;
+    }
+  }
+  if(spec===SPEC.rec&&t>=19.5)s.plc="happy";
+  return s;
+}
+var SC={
+ A:{dur:22,st:stateA,caps:[
+  [0,"An array is a row of tags of one type under one name. This one is Pattern : DINT[8], eight elements in a row."],
+  [1.6,"StepIdx is 0, so the rung reads Pattern[0]. It holds 1, so lamp 1 lights."],
+  [3.8,"One press and StepIdx is 1. Same rung, different element: Pattern[1] holds 4, so lamp 4 lights."],
+  [6.0,"Pattern[2] holds 2. The rung never changed, only the number in the brackets."],
+  [8.2,"The array is the data, and the index is the program counter."],
+  [12.6,"StepIdx keeps counting, and the memory strip shows where each element sits."],
+  [17.0,"StepIdx is 7, the last element. Eight elements end at N minus 1."],
+  [19.4,"One rung served all eight elements. With separate tags that is eight rungs and eight names."]]},
+ B:{dur:19,st:stateB,caps:[
+  [0,"Declare Pattern : DINT[8] and the controller makes eight elements."],
+  [3.4,"They are numbered from 0, so the first element is Pattern[0]."],
+  [5.4,"The last element is Pattern[7]. Eight elements end at N minus 1, which is 7."],
+  [7.7,"Eight is how many, and 7 is where it ends. Keep those two numbers apart."],
+  [10.2,"Now StepIdx becomes 8. There is no Pattern[8], because the row ends at 7."],
+  [13.5,"What a controller does with an index past the end comes up in the next part. Keep the index inside the array yourself."]]},
+ C:{dur:24,st:stateC,caps:[
+  [0,"Elements sit side by side in memory. A DINT is 4 bytes, so Pattern : DINT[8] takes 32 bytes."],
+  [3.0,"To find Pattern[5], the controller takes the start of the array plus 5 times 4. One multiplication and one addition."],
+  [8.0,"An INT is 2 bytes, so Pattern : INT[8] takes 16 bytes, and element 5 starts at 5 times 2."],
+  [15.0,"An array of structures works the same way. One element is a whole record of three DINTs, 12 bytes."],
+  [18.0,"Element 2 starts at 2 times 12. A record per part is an array of records, and this is its address arithmetic."],
+  [21.0,"Every element is the same size, so the arithmetic always works. That is why an array holds one type."]]}
+};
+var cur="A";
+
+/* ------------------------------------------------------------ static scene */
+var defs=el("defs",{},svg);
+var grad=el("linearGradient",{id:"sky",x1:0,y1:0,x2:0,y2:1},defs);
+el("stop",{offset:"0%","stop-color":"#f3f9fb"},grad);el("stop",{offset:"100%","stop-color":"#dcebf1"},grad);
+el("rect",{x:0,y:0,width:1280,height:720,fill:"url(#sky)"},svg);
+txt(svg,24,36,"Arrays: a row of tags under one name",25,C.ink,{weight:"800"});
+var capG=el("g",{},svg);
+var capL1=txt(capG,24,66,"",18,C.ink,{weight:"600"});
+var capL2=txt(capG,24,90,"",18,C.ink,{weight:"600"});
+
+/* faces */
+function makeFace(parent,cx,cy,k){
+  var f={cx:cx,cy:cy};
+  f.g=el("g",{transform:"translate("+cx+","+cy+") scale("+k+") translate("+(-cx)+","+(-cy)+")"},parent);
+  f.eL=el("ellipse",{cx:cx-30,cy:cy,rx:16,ry:18,fill:"#fff"},f.g);
+  f.eR=el("ellipse",{cx:cx+30,cy:cy,rx:16,ry:18,fill:"#fff"},f.g);
+  f.pL=el("circle",{cx:cx-28,cy:cy+2,r:7,fill:C.ink},f.g);
+  f.pR=el("circle",{cx:cx+32,cy:cy+2,r:7,fill:C.ink},f.g);
+  f.bL=el("line",{x1:0,y1:0,x2:0,y2:0,stroke:C.ink,"stroke-width":5,"stroke-linecap":"round"},f.g);
+  f.bR=el("line",{x1:0,y1:0,x2:0,y2:0,stroke:C.ink,"stroke-width":5,"stroke-linecap":"round"},f.g);
+  f.m=el("path",{d:"",fill:"none",stroke:C.ink,"stroke-width":5,"stroke-linecap":"round"},f.g);
+  f.cL=el("circle",{cx:cx-52,cy:cy+32,r:8,fill:"#ff9aa8",opacity:.45},f.g);
+  f.cR=el("circle",{cx:cx+52,cy:cy+32,r:8,fill:"#ff9aa8",opacity:.45},f.g);
+  return f;
+}
+function setFace(f,mood,t,lx){
+  var cx=f.cx,cy=f.cy,blink=(t%3.4)>3.28,ry=blink?2:18;
+  f.eL.setAttribute("ry",ry);f.eR.setAttribute("ry",ry);
+  f.pL.setAttribute("opacity",blink?0:1);f.pR.setAttribute("opacity",blink?0:1);
+  f.pL.setAttribute("cx",cx-30+(lx||0));f.pR.setAttribute("cx",cx+30+(lx||0));
+  f.pL.setAttribute("cy",cy+(mood==="think"?-5:2));f.pR.setAttribute("cy",cy+(mood==="think"?-5:2));
+  var d,b;
+  if(mood==="happy"){d="M"+(cx-24)+" "+(cy+36)+" Q"+cx+" "+(cy+62)+" "+(cx+24)+" "+(cy+36);b=[-46,-30,-16,-32,16,-32,46,-30];}
+  else if(mood==="think"){d="M"+(cx-14)+" "+(cy+44)+" L"+(cx+14)+" "+(cy+42);b=[-46,-32,-16,-40,16,-30,46,-30];}
+  else{d="M"+(cx-22)+" "+(cy+48)+" Q"+(cx-11)+" "+(cy+36)+" "+cx+" "+(cy+48)+" T"+(cx+22)+" "+(cy+48);b=[-46,-24,-16,-36,16,-36,46,-24];}
+  f.m.setAttribute("d",d);
+  f.bL.setAttribute("x1",cx+b[0]);f.bL.setAttribute("y1",cy+b[1]);f.bL.setAttribute("x2",cx+b[2]);f.bL.setAttribute("y2",cy+b[3]);
+  f.bR.setAttribute("x1",cx+b[4]);f.bR.setAttribute("y1",cy+b[5]);f.bR.setAttribute("x2",cx+b[6]);f.bR.setAttribute("y2",cy+b[7]);
+}
+
+/* PLC */
+var plcG=el("g",{},svg);
+el("rect",{x:28,y:140,width:206,height:196,rx:10,fill:"#9aa8b2"},plcG);
+el("rect",{x:34,y:146,width:194,height:184,rx:8,fill:C.plc},plcG);
+el("rect",{x:34,y:146,width:194,height:34,rx:8,fill:C.plcD},plcG);
+txt(plcG,48,170,"PLC",17,"#e6eeff",{weight:"800"});
+el("circle",{cx:170,cy:163,r:5,fill:"#6ee59a"},plcG);el("circle",{cx:186,cy:163,r:5,fill:"#7a2b2f"},plcG);el("circle",{cx:202,cy:163,r:5,fill:"#ffd34d"},plcG);
+var plcFace=makeFace(plcG,131,226,0.78);
+el("rect",{x:50,y:276,width:162,height:46,rx:8,fill:"#14202a"},plcG);
+txt(plcG,60,293,"StepIdx",12.5,"#9fb0bb",{font:MONO,weight:"700"});
+var idxTxt=txt(plcG,60,314,"= 0",19,"#f8b55a",{font:MONO,weight:"800"});
+
+/* shelf and boxes */
+var SHX=270,SHY=182;
+el("rect",{x:SHX-14,y:SHY+98,width:742,height:14,rx:5,fill:C.woodD},svg);
+var boxes=[];
+for(var i=0;i<8;i++){
+  var g=el("g",{},svg);
+  var r=el("rect",{x:0,y:0,width:80,height:100,rx:8,fill:C.wood,stroke:C.ink,"stroke-width":3},g);
+  var inner=el("rect",{x:8,y:26,width:64,height:66,rx:6,fill:"#f8efd9",stroke:C.woodD,"stroke-width":2},g);
+  var ring=el("rect",{x:-5,y:-5,width:90,height:110,rx:12,fill:"none",stroke:C.hi,"stroke-width":5,opacity:0},g);
+  var plate=el("circle",{cx:40,cy:13,r:13,fill:C.ink},g);
+  var pnum=txt(g,40,18.5,String(i),15,"#fff",{weight:"800",anchor:"middle"});
+  var val=txt(g,40,70,"",30,C.ink,{weight:"800",anchor:"middle"});
+  var f1=txt(g,12,52,"",13,C.ink,{weight:"700",font:MONO}),f2=txt(g,12,70,"",13,C.ink,{weight:"700",font:MONO}),f3=txt(g,12,88,"",13,C.ink,{weight:"700",font:MONO});
+  boxes.push({g:g,r:r,inner:inner,ring:ring,plate:plate,pnum:pnum,val:val,f:[f1,f2,f3]});
+}
+/* the would-be box 8 */
+var ghost=el("g",{opacity:0},svg);
+el("rect",{x:0,y:0,width:80,height:100,rx:8,fill:"none",stroke:"#8aa0ad","stroke-width":3,"stroke-dasharray":"8 7"},ghost);
+txt(ghost,40,64,"?",42,"#8aa0ad",{weight:"800",anchor:"middle"});
+var ghostPlate=el("circle",{cx:40,cy:13,r:13,fill:"#8aa0ad"},ghost);
+txt(ghost,40,18.5,"8",15,"#fff",{weight:"800",anchor:"middle"});
+
+/* brackets (scenario B) */
+var brk=el("g",{opacity:0},svg);
+el("path",{d:"M270 304 L270 314 L990 314 L990 304",fill:"none",stroke:"#2b55b8","stroke-width":3},brk);
+txt(brk,470,336,"how many: 8 elements",15.5,"#2b55b8",{weight:"800",anchor:"middle"});
+txt(brk,790,336,"last index: 7",15.5,"#c26a08",{weight:"800",anchor:"middle"});
+
+/* pointer */
+var ptr=el("g",{opacity:0},svg);
+el("polygon",{points:"0,0 -11,-17 11,-17",fill:C.hi},ptr);
+var pR=el("rect",{x:-52,y:-44,width:104,height:28,rx:14,fill:C.hi},ptr);
+var pT=txt(ptr,0,-24,"StepIdx",14.5,"#fff",{weight:"800",anchor:"middle"});
+
+/* lamps */
+var lamps=[];
+var LC=[[1128,196],[1214,196],[1128,284],[1214,284]];
+txt(svg,1171,148,"Lamps",15,C.muted,{weight:"800",anchor:"middle"});
+LAMP.forEach(function(l,i){
+  var g=el("g",{},svg);
+  var halo=el("circle",{cx:LC[i][0],cy:LC[i][1],r:44,fill:l.c,opacity:0},g);
+  var c=el("circle",{cx:LC[i][0],cy:LC[i][1],r:34,fill:"#d6dfe4",stroke:l.c,"stroke-width":5},g);
+  var n=txt(g,LC[i][0],LC[i][1]+9,String(l.v),26,"#8a9aa5",{weight:"800",anchor:"middle"});
+  lamps.push({halo:halo,c:c,n:n,col:l.c});
+});
+
+
+/* memory panel */
+el("rect",{x:24,y:408,width:1232,height:290,rx:16,fill:"#fff",stroke:"#0f9d9a","stroke-width":4},svg);
+txt(svg,42,438,"In memory: one element after another",19,"#0f9d9a",{weight:"800"});
+var infoTxt=txt(svg,1238,438,"",15,C.ink,{weight:"800",anchor:"end",font:MONO});
+var strip=el("g",{},svg);
+var stripCells=[];
+for(i=0;i<48;i++){
+  var cg=el("rect",{x:0,y:0,width:20,height:36,rx:3,stroke:"#7f95a2","stroke-width":1.5},strip);
+  stripCells.push(cg);
+}
+var stripLbl=[],stripOff=[];
+for(i=0;i<8;i++){
+  stripLbl.push(txt(svg,0,486,"",14,C.muted,{weight:"800",anchor:"middle",font:MONO}));
+}
+for(i=0;i<9;i++){
+  stripOff.push(txt(svg,0,568,"",13,C.ink,{weight:"700",anchor:"middle",font:MONO}));
+}
+var fieldLbl=[txt(svg,0,466,"Serial",13,"#c26a08",{weight:"800",anchor:"middle"}),txt(svg,0,466,"Type",13,"#c26a08",{weight:"800",anchor:"middle"}),txt(svg,0,466,"Result",13,"#c26a08",{weight:"800",anchor:"middle"})];
+var offHdr=txt(svg,42,592,"offset in bytes",13,C.muted,{weight:"800"});
+var endMark=el("g",{opacity:0},svg);
+el("polygon",{points:"0,0 -9,15 9,15",fill:C.alarm},endMark);
+txt(endMark,0,34,"?",20,C.alarm,{weight:"800",anchor:"middle"});
+var form1=txt(svg,42,620,"",25,C.ink,{weight:"800",font:MONO});
+var form2=txt(svg,42,654,"",18,"#c26a08",{weight:"800"});
+var startTag=txt(svg,0,0,"start",13,C.muted,{weight:"800"});
+
+/* rung display (above memory, under the shelf) */
+var rungBox=el("rect",{x:270,y:356,width:740,height:44,rx:10,fill:"#14202a"},svg);
+var rungA=txt(svg,284,374,"MOVE( Pattern[StepIdx], Lamps )",15.5,"#f8b55a",{font:MONO,weight:"800"});
+var rungB=txt(svg,284,392,"",15.5,"#b9dfd6",{font:MONO,weight:"700"});
+
+/* flying value chip */
+var chip=el("g",{opacity:0},svg);
+var chipC=el("circle",{cx:0,cy:0,r:20,fill:"#fff",stroke:C.ink,"stroke-width":3},chip);
+var chipT=txt(chip,0,7,"",20,C.ink,{weight:"800",anchor:"middle"});
+
+/* ------------------------------------------------------------ render */
+function wrap(s,n){if(s.length<=n)return[s,""];var cut=s.lastIndexOf(" ",n);if(cut<0)cut=n;return[s.slice(0,cut),s.slice(cut+1)];}
+function bez(p0,p1,p2,u){var a=(1-u)*(1-u),b=2*(1-u)*u,c=u*u;return[a*p0[0]+b*p1[0]+c*p2[0],a*p0[1]+b*p1[1]+c*p2[1]];}
+var S=SC.A;
+function render(t){
+  t=clamp(t,0,S.dur);
+  var caps=S.caps,ck=caps[0];caps.forEach(function(c){if(c[0]<=t)ck=c;});
+  var parts=wrap(ck[1],112);capL1.textContent=parts[0];capL2.textContent=parts[1];
+  capG.setAttribute("opacity",clamp((t-ck[0])/0.3,0.15,1));
+  var st=S.st(t),sp=st.spec;
+  /* geometry of the shelf */
+  var wide=sp.n===4,bw=wide?166:80,pitch=wide?176:90,bx0=SHX;
+  var cxOf=function(i){return bx0+i*pitch+bw/2;};
+  for(var i=0;i<8;i++){
+    var B=boxes[i];
+    var show=i<sp.n;
+    var vis=show?clamp(st.vis-i,0,1):0;
+    B.g.setAttribute("opacity",vis);
+    if(!show){continue;}
+    var sc=0.6+0.4*ease(vis);
+    var x=bx0+i*pitch,y=SHY;
+    B.g.setAttribute("transform","translate("+(x+bw/2*(1-sc))+","+(y+100*(1-sc))+") scale("+sc+")");
+    B.r.setAttribute("width",bw);B.inner.setAttribute("width",bw-16);
+    B.plate.setAttribute("cx",bw/2);B.pnum.setAttribute("x",bw/2);
+    B.ring.setAttribute("width",bw+10);
+    var hot=(st.hi===i)||(st.hiPulse===i);
+    var pulse=st.hiPulse===i?0.55+0.45*Math.sin(t*9):1;
+    B.ring.setAttribute("opacity",hot?pulse:0);
+    B.plate.setAttribute("fill",hot?C.hi:C.ink);
+    if(sp.recs){
+      var rc=sp.recs[i];B.val.textContent="";
+      B.f[0].textContent="Serial "+rc.s;B.f[1].textContent="Type "+rc.t;B.f[2].textContent="Result "+rc.r;
+    }else{
+      B.val.textContent=String(sp.vals[i]);B.val.setAttribute("x",bw/2);
+      B.f[0].textContent="";B.f[1].textContent="";B.f[2].textContent="";
+    }
+  }
+  /* ghost box 8 */
+  var gx=bx0+8*pitch;
+  if(st.beyond||(st.idx!==null&&st.idx>7.4&&sp.n===8)){ghost.setAttribute("opacity",st.beyond?1:clamp((st.idx-7.4)/0.6,0,1));ghost.setAttribute("transform","translate("+gx+","+SHY+")");}
+  else ghost.setAttribute("opacity",0);
+  /* brackets */
+  brk.setAttribute("opacity",st.brackets?clamp((t-3.2)/0.4,0,1):0);
+  /* pointer */
+  if(st.pointer&&st.idx!==null){
+    var px=bx0+st.idx*pitch+bw/2;
+    ptr.setAttribute("transform","translate("+px+","+(SHY-6)+")");ptr.setAttribute("opacity",1);
+    var shown=Math.round(st.idx);
+    pT.textContent="StepIdx = "+shown;pR.setAttribute("width",118);pR.setAttribute("x",-59);
+    idxTxt.textContent="= "+shown;
+  }else{ptr.setAttribute("opacity",0);idxTxt.textContent="= 0";}
+  /* lamps */
+  lamps.forEach(function(L,k){
+    var on=st.lamps[k];
+    L.c.setAttribute("fill",on?L.col:"#d6dfe4");L.n.setAttribute("fill",on?"#fff":"#8a9aa5");
+    L.halo.setAttribute("opacity",on?0.35+0.15*Math.sin(t*12):0);
+  });
+  /* flights */
+  if(st.flights.length){
+    var f=st.flights[0],li=LAMP.map(function(l){return l.v;}).indexOf(f.v);
+    var p0=[cxOf(f.box),SHY+60],p2=[LC[li][0],LC[li][1]],p1=[(p0[0]+p2[0])/2,SHY-50];
+    var pp=bez(p0,p1,p2,ease(f.p));
+    chip.setAttribute("transform","translate("+pp[0]+","+pp[1]+")");chip.setAttribute("opacity",1);
+    chipC.setAttribute("stroke",LAMP[li].c);chipT.textContent=f.v;
+  }else chip.setAttribute("opacity",0);
+  /* rung */
+  rungB.textContent=st.r2||"";
+  var showRung=(cur!=="C");rungBox.setAttribute("opacity",showRung?1:0);rungA.setAttribute("opacity",showRung?1:0);rungB.setAttribute("opacity",showRung?1:0);
+  /* memory strip */
+  var nb=sp.n*sp.size,cw=Math.min(24,1150/nb),sx=56,sy=494;
+  infoTxt.textContent=sp.name+" : "+sp.type+"["+sp.n+"]    one element = "+sp.size+" bytes    whole array = "+nb+" bytes";
+  for(i=0;i<48;i++){
+    var c=stripCells[i];
+    if(i>=nb){c.setAttribute("opacity",0);continue;}
+    var el_=Math.floor(i/sp.size);
+    c.setAttribute("opacity",1);c.setAttribute("x",sx+i*cw);c.setAttribute("y",sy);c.setAttribute("width",cw-1.5);
+    var hot2=(st.hi===el_);
+    c.setAttribute("fill",hot2?C.hi:(el_%2?"#c4dbe4":"#e1eef3"));
+    c.setAttribute("stroke",hot2?"#a85a08":"#7f95a2");
+  }
+  for(i=0;i<8;i++){
+    var L=stripLbl[i];
+    if(i<sp.n){L.setAttribute("x",sx+(i*sp.size+sp.size/2)*cw-0.7);L.textContent="["+i+"]";L.setAttribute("fill",st.hi===i?"#c26a08":C.muted);}
+    else L.textContent="";
+  }
+  for(i=0;i<9;i++){
+    var O=stripOff[i];
+    if(i<=sp.n&&(i<sp.n||false)){O.setAttribute("x",sx+i*sp.size*cw+3);O.setAttribute("text-anchor","start");O.textContent=String(i*sp.size);O.setAttribute("fill",st.hi===i?"#c26a08":C.ink);O.setAttribute("font-weight",st.hi===i?"800":"700");}
+    else if(i===sp.n){O.setAttribute("x",sx+i*sp.size*cw-3);O.setAttribute("text-anchor","end");O.textContent=String(i*sp.size);O.setAttribute("fill",C.muted);}
+    else O.textContent="";
+  }
+  /* field labels for a record */
+  for(i=0;i<3;i++){
+    var FL=fieldLbl[i];
+    if(st.fields&&st.hi>=0){FL.setAttribute("x",sx+(st.hi*sp.size+i*4+2)*cw);FL.setAttribute("opacity",1);}
+    else FL.setAttribute("opacity",0);
+  }
+  /* beyond-the-end mark */
+  if(st.beyond){endMark.setAttribute("opacity",1);endMark.setAttribute("transform","translate("+(sx+nb*cw+14)+","+(sy+40)+")");}
+  else endMark.setAttribute("opacity",0);
+  form1.textContent=st.form1||"";form2.textContent=st.form2||"";
+  /* PLC face */
+  setFace(plcFace,st.plc,t,st.pointer?0:0);
+}
+
+/* ------------------------------------------------------------ controls */
+var t=0,playing=false,spd=1,lastTs=0;
+var $=function(id){return document.getElementById(id);};
+var playBtn=$("play"),scrub=$("scrub"),clock=$("clock");
+function setPlaying(p){playing=p;playBtn.textContent=p?"Pause":(t>=S.dur-0.01?"Replay":"Play");}
+function load(k,auto){
+  cur=k;S=SC[k];
+  ["A","B","C"].forEach(function(x){$("sc"+x).setAttribute("aria-pressed",x===k);});
+  scrub.max=S.dur;t=0;scrub.value=0;render(0);setPlaying(!!auto);
+}
+function frame(ts){
+  var dt=(ts-lastTs)/1000;lastTs=ts;if(dt>0.1)dt=0.1;
+  if(playing){t+=dt*spd;if(t>=S.dur){t=S.dur;setPlaying(false);}scrub.value=t;}
+  render(t);clock.textContent=t.toFixed(1)+" s";
+  requestAnimationFrame(frame);
+}
+playBtn.addEventListener("click",function(){if(!playing&&t>=S.dur-0.01)t=0;setPlaying(!playing);});
+$("restart").addEventListener("click",function(){t=0;scrub.value=0;setPlaying(true);});
+["A","B","C"].forEach(function(k){$("sc"+k).addEventListener("click",function(){load(k,true);});});
+$("spd").addEventListener("change",function(e){spd=parseFloat(e.target.value);});
+scrub.addEventListener("input",function(){t=parseFloat(scrub.value);setPlaying(false);});
+
+var qs=location.search,capture=/capture/.test(qs);
+if(capture)document.body.classList.add("capture");
+var embed=/embed/.test(qs)||window.name==="embed";
+if(embed){
+  document.body.classList.add("embed");
+  window.addEventListener("keydown",function(e){
+    var tg=e.target&&e.target.tagName;
+    var nav=["ArrowRight","ArrowLeft","PageDown","PageUp","Home","End","Escape","f","F","n","N","o","O"];
+    var ok=nav.indexOf(e.key)>=0&&tg!=="INPUT"&&tg!=="SELECT";
+    if(e.key===" "&&tg!=="BUTTON"&&tg!=="INPUT"&&tg!=="SELECT")ok=true;
+    if(ok){e.preventDefault();parent.postMessage({deckKey:e.key},"*");}
+  });
+}
+window.seek=function(k,tt){if(k!==cur){cur=k;S=SC[k];}t=tt;render(tt);return true;};
+window.__dur=function(k){return SC[k].dur;};
+var reduce=window.matchMedia&&window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+var m=/scenario=([ABC])/.exec(qs);
+load(m?m[1]:"A",!capture&&!reduce);
+window.__ready=true;
+if(!capture)requestAnimationFrame(function(ts){lastTs=ts;frame(ts);});
+})();
+</script>
+</body>
+</html>

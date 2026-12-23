@@ -1,0 +1,542 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HMI Bench</title>
+<style>
+  /* One bench, three panels, one pump station. 1: the same station drawn the traditional way and the
+     high-performance way, with a fault injected and the time to find it measured. 2: one pressure shown as a
+     bare number, with its range, and with a trend. 3: one alarm with its condition, latch and acknowledge,
+     and a sorter for alarm versus event. The saturated colours inside the traditional screen are the bad
+     example on purpose. Nothing here is specific to one platform. */
+  :root{
+    --ground:#EDEFEE; --panel:#FAFBFA; --ink:#14181D; --soft:#5A646B;
+    --rule:#C6CFD2; --live:#C87A00; --live-soft:#F6E6C8;
+    --bad:#B3261E; --bad-soft:#F8E4E1; --good:#2F7D32; --good-soft:#E3F1E4;
+    color-scheme:light;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{
+      --ground:#14181A; --panel:#1C2124; --ink:#E7ECEC; --soft:#98A3A8;
+      --rule:#394246; --live:#F0A63A; --live-soft:#3A2C12;
+      --bad:#E08C82; --bad-soft:#3A2320; --good:#6FBF73; --good-soft:#1F3321;
+      color-scheme:dark;
+    }
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--ground);color:var(--ink);padding:0 16px;font:400 15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  .wrap{max-width:1180px;margin:0 auto;padding:1.5rem 0 2.5rem}
+  h1{font:700 2rem/1.1 system-ui,sans-serif;margin:0 0 .4rem}
+  h2{font:700 1.05rem/1.2 system-ui,sans-serif;margin:0 0 .5rem}
+  .lede{max-width:74ch;color:var(--soft);margin:0 0 1rem}
+  .tabs{display:flex;flex-wrap:wrap;gap:.5rem;margin:0 0 1rem}
+  button{font:500 .95rem system-ui,sans-serif;cursor:pointer;background:var(--panel);color:var(--ink);border:1.5px solid var(--rule);border-radius:3px;padding:.4rem .8rem}
+  button:hover{border-color:var(--live)}
+  button:focus-visible{outline:2px solid var(--live);outline-offset:2px}
+  button[aria-pressed="true"]{background:var(--live-soft);border-color:var(--live)}
+  button:disabled{opacity:.5;cursor:default}
+  button.sm{padding:.2rem .55rem;font-size:.85rem}
+  .panel{display:none}
+  .panel.on{display:block}
+  .grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px}
+  .grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+  .gridw{display:grid;grid-template-columns:minmax(0,2.5fr) minmax(0,1fr);gap:14px}
+  @media (max-width:820px){.grid,.grid3,.gridw{grid-template-columns:1fr}}
+  .card{background:var(--panel);border:1.5px solid var(--rule);border-radius:3px;padding:.8rem 1rem;margin-bottom:14px}
+  .row{display:flex;flex-wrap:wrap;gap:.4rem .8rem;align-items:center;margin:0 0 .55rem}
+  .seg{display:inline-flex}
+  .seg button{border-radius:0;margin-left:-1.5px;padding:.35rem .75rem}
+  .seg button:first-child{border-radius:3px 0 0 3px;margin-left:0}
+  .seg button:last-child{border-radius:0 3px 3px 0}
+  .seg button[aria-pressed="true"]{position:relative;z-index:1}
+  .hint{font-size:.84rem;color:var(--soft);margin:0 0 .5rem}
+  table{width:100%;border-collapse:collapse;font-size:.9rem}
+  th{font-size:.72rem;letter-spacing:.07em;text-transform:uppercase;text-align:left;color:var(--soft);border-bottom:1.5px solid var(--rule);padding:.3rem}
+  td{padding:.26rem .3rem;border-bottom:1px solid var(--rule);vertical-align:middle}
+  td.v,th.v{text-align:right;font-family:ui-monospace,Menlo,Consolas,monospace}
+  .m{font-family:ui-monospace,Menlo,Consolas,monospace}
+  .big{font:700 2rem/1 ui-monospace,Menlo,Consolas,monospace}
+  .msg{border-radius:3px;padding:.5rem .8rem;margin:0 0 .6rem;border:1.5px solid var(--rule);font-size:.92rem}
+  .msg.good{background:var(--good-soft);border-color:var(--good)}
+  .msg.bad{background:var(--bad-soft);border-color:var(--bad)}
+  .msg.warn{background:var(--live-soft);border-color:var(--live)}
+  .note{font-size:.84rem;color:var(--soft);max-width:90ch;margin:.4rem 0 0}
+  pre{font:500 .82rem/1.45 ui-monospace,Menlo,Consolas,monospace;background:var(--ground);border:1.5px solid var(--rule);border-radius:3px;padding:.5rem .7rem;margin:0 0 .6rem;white-space:pre-wrap}
+  svg{display:block;width:100%;height:auto}
+  #f-svg{border:1.5px solid var(--rule);border-radius:3px}
+  .tg{cursor:pointer;fill:transparent;stroke:transparent;stroke-width:2}
+  .tg:hover{stroke:#C87A00}
+  .tg:focus-visible{stroke:#C87A00;outline:none}
+  /* panel 2 */
+  .numbox{font:700 3rem/1.1 ui-monospace,Menlo,Consolas,monospace;text-align:center;padding:1.6rem 0}
+  /* panel 3 */
+  .states{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:0 0 .6rem}
+  .st{border:1.5px solid var(--rule);border-radius:3px;padding:.4rem .6rem;font-size:.86rem;color:var(--soft)}
+  .st b{display:block;color:var(--ink);font-size:.92rem}
+  .st.now{border-color:var(--live);background:var(--live-soft);color:var(--ink)}
+  .line b{white-space:nowrap}
+  .line{display:flex;gap:.6rem;align-items:center;border:1.5px solid var(--rule);border-radius:3px;padding:.45rem .7rem;margin:0 0 .6rem;min-height:2.7rem;background:#C9CDCF;color:#14181D}
+  .ind{display:inline-flex;align-items:center;justify-content:center;width:1.5rem;height:1.5rem;background:#C4281C;color:#fff;font:700 .95rem system-ui,sans-serif;flex:none}
+  .ind.hollow{background:transparent;color:#14181D;outline:2px solid #C4281C;outline-offset:-2px}
+  .flash{animation:fl 1s steps(1) infinite}
+  @keyframes fl{50%{opacity:.25}}
+  @media (prefers-reduced-motion: reduce){.flash{animation:none;outline:3px solid #14181D}}
+  .sort td:first-child{width:58%}
+  .sort .res{font-size:.84rem}
+  body.embed{padding:6px 10px;overflow:hidden;height:100vh}
+  body.embed .lede,body.embed .note,body.embed h1{display:none}
+  body.embed.notabs .tabs{display:none}
+  body.embed .wrap{padding:0;max-width:none}
+  body.embed .card{padding:.5rem .8rem;margin-bottom:8px}
+  body.embed .grid,body.embed .grid3,body.embed .gridw{gap:10px}
+  body.embed .gridw{grid-template-columns:minmax(0,3.4fr) minmax(0,1fr)}
+  body.embed pre{font-size:.76rem;margin-bottom:.4rem}
+  body.embed td{padding:.18rem .3rem}
+  body.embed #f-svg{max-height:calc(100vh - 150px);width:auto;max-width:100%;margin:0 auto}
+  body.embed .numbox{padding:.6rem 0;font-size:2.6rem}
+  body.embed .tr-svg{max-height:calc(100vh - 330px)}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>HMI Bench</h1>
+<p class="lede">One pump station: a wet well, three pumps, a discharge pressure and a flow. Each panel asks the question an operator asks of a screen. What is wrong? Is this value all right? What do I have to do about this alarm?</p>
+
+<div class="tabs" role="group" aria-label="Panels">
+  <button type="button" id="tab-find" data-p="find" aria-pressed="true">1. Find the fault</button>
+  <button type="button" id="tab-value" data-p="value" aria-pressed="false">2. Is this value all right?</button>
+  <button type="button" id="tab-alarm" data-p="alarm" aria-pressed="false">3. Alarm and acknowledge</button>
+</div>
+
+<!-- ============ panel 1 ============ -->
+<section class="panel on" id="p-find">
+  <div class="gridw">
+    <div class="card">
+      <div class="row">
+        <span class="seg" role="group" aria-label="Screen style">
+          <button type="button" id="f-trad" aria-pressed="true">Traditional</button>
+          <button type="button" id="f-hp" aria-pressed="false">High-performance</button>
+        </span>
+        <button type="button" id="f-go">Inject a fault</button>
+        <button type="button" id="f-clr" class="sm">Back to normal</button>
+        <span class="m" id="f-clock" aria-live="off">0.0 s</span>
+      </div>
+      <svg id="f-svg" viewBox="0 0 900 400" role="img" aria-label="Pump station overview screen"></svg>
+    </div>
+    <div class="card">
+      <h2>Time to find it</h2>
+      <div class="msg warn" id="f-msg" aria-live="polite">Look at the screen while it is normal. Then press Inject a fault and click the one thing that is wrong.</div>
+      <table><thead><tr><th>Screen</th><th class="v">Rounds</th><th class="v">Average</th><th class="v">Misses</th></tr></thead>
+      <tbody>
+        <tr><td>Traditional</td><td class="v" id="r-trad-n">0</td><td class="v" id="r-trad-a">.</td><td class="v" id="r-trad-w">0</td></tr>
+        <tr><td>High-performance</td><td class="v" id="r-hp-n">0</td><td class="v" id="r-hp-a">.</td><td class="v" id="r-hp-w">0</td></tr>
+      </tbody></table>
+      <p class="hint" style="margin-top:.6rem">Both screens show the same tags with the same values. One fault comes in at a time, one to three seconds after you press the button. The clock starts when it appears.</p>
+      <button type="button" id="f-reset" class="sm">Clear the scores</button>
+    </div>
+  </div>
+  <p class="note">The traditional screen is drawn with habits you will see in plants: a black background, a colour for every state, numbers with no range beside them. It is a demonstration and not an experiment. Run a few rounds on each and compare your own times.</p>
+</section>
+
+<!-- ============ panel 2 ============ -->
+<section class="panel" id="p-value">
+  <div class="card">
+    <div class="row">
+      <span class="seg" role="group" aria-label="What the process is doing">
+        <button type="button" data-sc="steady" aria-pressed="true">Steady</button>
+        <button type="button" data-sc="noisy" aria-pressed="false">Noisy, and fine</button>
+        <button type="button" data-sc="drift" aria-pressed="false">Drifting up</button>
+        <button type="button" data-sc="lost" aria-pressed="false">Signal lost</button>
+      </span>
+      <button type="button" id="v-pause" aria-pressed="false">Freeze</button>
+      <span class="hint" style="margin:0">Discharge pressure, PT-101. Range 0 to 100 psi, normal 45 to 60, low alarm 40, high alarm 65.</span>
+    </div>
+  </div>
+  <div class="grid3">
+    <div class="card"><h2>A. A number</h2><div class="numbox" id="v-num">52.0</div><p class="hint">Is it all right? Which way is it going?</p></div>
+    <div class="card"><h2>B. A number with its range</h2><svg id="v-ind" viewBox="0 0 300 200" role="img" aria-label="Pressure with normal range and alarm limits"></svg><p class="hint" id="v-indtxt">In the normal range.</p></div>
+    <div class="card"><h2>C. With a trend</h2><svg id="v-tr" class="tr-svg" viewBox="0 0 300 200" role="img" aria-label="Pressure trend, last minute"></svg><p class="hint" id="v-trtxt">Flat for the last minute.</p></div>
+  </div>
+  <p class="note">Card A is what most screens show. Card B answers "is it all right" at a glance, and card C answers "where is it going". On Signal lost the wire to the transmitter is open: a screen that prints the scaled value shows a believable number, and a screen that knows about signal quality says so.</p>
+</section>
+
+<!-- ============ panel 3 ============ -->
+<section class="panel" id="p-alarm">
+  <div class="grid">
+    <div class="card">
+      <h2>One alarm: wet well level high-high</h2>
+      <div class="row">
+        <button type="button" id="a-cond" aria-pressed="false">Condition: level above 90 %</button>
+        <button type="button" id="a-pulse" class="sm">Half-second blip</button>
+        <button type="button" id="a-ack">Acknowledge</button>
+        <span class="seg" role="group" aria-label="Latch">
+          <button type="button" id="a-l1" aria-pressed="true">With the latch</button>
+          <button type="button" id="a-l0" aria-pressed="false">Without</button>
+        </span>
+      </div>
+      <div class="line" id="a-line"></div>
+      <div class="states">
+        <div class="st" id="s-0"><b>Normal</b>Nothing on the list</div>
+        <div class="st" id="s-1"><b>Active, not acknowledged</b>Flashing. Nobody has seen it yet</div>
+        <div class="st" id="s-2"><b>Active, acknowledged</b>Steady. Somebody is on it</div>
+        <div class="st" id="s-3"><b>Cleared, not acknowledged</b>It came and went. Still shown</div>
+      </div>
+      <pre id="a-code"></pre>
+      <p class="hint" id="a-log" aria-live="polite">Occurrences: 0.</p>
+    </div>
+    <div class="card">
+      <h2>Alarm or event?</h2>
+      <p class="hint">An alarm is something the operator has to act on. Everything else is an event: log it, and keep it off the alarm list.</p>
+      <table class="sort" id="a-sort"><tbody></tbody></table>
+      <p class="hint" id="a-score" style="margin-top:.5rem">0 of 6 sorted.</p>
+    </div>
+  </div>
+  <p class="note">Two bits per alarm are enough: the condition, and a latch that remembers nobody has acknowledged it. The list shows the alarm while either is on. Try the half-second blip with the latch and without it.</p>
+</section>
+</div>
+
+<script>
+(function(){
+"use strict";
+function $(id){return document.getElementById(id);}
+function f1(x){return x.toFixed(1);}
+
+/* ================= panel 1: find the fault ================= */
+var NORMAL={level:55,press:52,flow:380,a1:10.4,p1:"run",p2:"stop",p3:"stop"};
+var FAULTS=[
+ {id:"lvl",t:"level",set:{level:92},pri:1,why:"Wet well level is 92 %, above the high-high limit of 90."},
+ {id:"prs",t:"press",set:{press:31},pri:2,why:"Discharge pressure is 31 psi, below the low limit of 40."},
+ {id:"trp",t:"p3",set:{p3:"fault"},pri:2,why:"Pump 3 has tripped. It is the standby pump, so nothing else has changed yet."},
+ {id:"amp",t:"p1",set:{a1:14.6},pri:3,why:"Pump 1 is drawing 14.6 A, above its limit of 13."},
+ {id:"flw",t:"flow",set:{flow:140},pri:2,why:"Flow is 140 gpm with a pump running, below the low limit of 250."}
+];
+var F={style:"trad",fault:null,t0:0,pending:null,order:{trad:[],hp:[]},res:{trad:{n:0,sum:0,w:0},hp:{n:0,sum:0,w:0}},jit:0};
+function vals(){
+  var v={},k;for(k in NORMAL)v[k]=NORMAL[k];
+  if(F.fault)for(k in F.fault.set)v[k]=F.fault.set[k];
+  return v;
+}
+function tgt(id,x,y,w,h,label){
+  return '<rect class="tg" data-t="'+id+'" x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" tabindex="0" role="button" aria-label="'+label+'"/>';
+}
+var TARGETS=tgt("level",30,50,190,300,"Wet well level")+tgt("p1",275,240,115,125,"Pump 1")+tgt("p2",415,240,115,125,"Pump 2")+
+  tgt("p3",555,240,115,125,"Pump 3")+tgt("press",690,50,95,170,"Discharge pressure")+tgt("flow",795,50,95,170,"Flow");
+var PX=[330,470,610];
+
+function drawTrad(v){
+  var j=F.jit, s='';
+  s+='<defs><linearGradient id="tk" x1="0" x2="1"><stop offset="0" stop-color="#5a5a5a"/><stop offset=".5" stop-color="#e8e8e8"/><stop offset="1" stop-color="#4a4a4a"/></linearGradient>'+
+     '<linearGradient id="wt" x1="0" x2="1"><stop offset="0" stop-color="#0030a0"/><stop offset=".5" stop-color="#30a0ff"/><stop offset="1" stop-color="#0030a0"/></linearGradient>'+
+     '<linearGradient id="pp" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#80c0ff"/><stop offset=".5" stop-color="#0050d0"/><stop offset="1" stop-color="#002060"/></linearGradient></defs>';
+  s+='<rect width="900" height="400" fill="#000"/>';
+  s+='<text x="450" y="30" text-anchor="middle" font-size="20" font-weight="700" fill="#ff2020">PUMP STATION 1 OVERVIEW</text>';
+  s+='<text x="20" y="28" font-size="13" fill="#00ff00">AUTO</text><text x="880" y="28" text-anchor="end" font-size="13" fill="#ffff00">11/30 17:42:0'+(j%10)+'</text>';
+  /* pipes */
+  s+='<rect x="200" y="292" width="440" height="16" fill="url(#pp)"/><rect x="322" y="112" width="560" height="16" fill="url(#pp)"/>';
+  PX.forEach(function(x){s+='<rect x="'+(x-8)+'" y="120" width="16" height="160" fill="url(#pp)"/>';});
+  /* tank */
+  var h=250*v.level/100;
+  s+='<rect x="50" y="70" width="150" height="250" fill="url(#tk)" stroke="#fff" stroke-width="2"/>';
+  s+='<rect x="54" y="'+(320-h)+'" width="142" height="'+(h-2)+'" fill="url(#wt)"/>';
+  s+='<text x="125" y="62" text-anchor="middle" font-size="13" fill="#00ffff">WET WELL TK-100</text>';
+  s+='<text x="125" y="345" text-anchor="middle" font-size="16" font-weight="700" fill="'+(v.level>90?"#ff2020":"#ffff00")+'">LT-100 '+(v.level+j*0.01).toFixed(2)+'</text>';
+  s+='<text x="125" y="362" text-anchor="middle" font-size="11" fill="#ff00ff">TEMP 61.'+(3+j%4)+'  PH 7.0'+(j%3)+'</text>';
+  /* pumps */
+  ["p1","p2","p3"].forEach(function(p,i){
+    var x=PX[i], st=v[p], col=st==="run"?"#00e000":(st==="fault"?"#ffff00":"#ff2020");
+    var amps=p==="p1"?v.a1:0;
+    s+='<circle cx="'+x+'" cy="300" r="27" fill="'+col+'" stroke="#fff" stroke-width="2"/><path d="M'+(x-10)+' 288 L'+(x+14)+' 300 L'+(x-10)+' 312 Z" fill="#000"/>';
+    s+='<text x="'+x+'" y="345" text-anchor="middle" font-size="13" fill="#00ffff">P-10'+(i+1)+'</text>';
+    s+='<text x="'+x+'" y="361" text-anchor="middle" font-size="12" font-weight="700" fill="'+(amps>13?"#ff2020":"#00ff00")+'">'+amps.toFixed(2)+' A</text>';
+    s+='<text x="'+x+'" y="262" text-anchor="middle" font-size="10" fill="#ff00ff">HRS '+(1234+i*311)+'.'+(j%10)+'</text>';
+  });
+  /* pressure and flow */
+  s+='<rect x="700" y="140" width="76" height="46" fill="#202020" stroke="#00ffff"/><text x="738" y="157" text-anchor="middle" font-size="11" fill="#00ffff">PT-101</text>';
+  s+='<text x="738" y="178" text-anchor="middle" font-size="16" font-weight="700" fill="'+(v.press<40?"#ff2020":"#00ff00")+'">'+(v.press+j*0.01).toFixed(2)+'</text>';
+  s+='<rect x="805" y="140" width="76" height="46" fill="#202020" stroke="#00ffff"/><text x="843" y="157" text-anchor="middle" font-size="11" fill="#00ffff">FT-101</text>';
+  s+='<text x="843" y="178" text-anchor="middle" font-size="16" font-weight="700" fill="'+(v.flow<250?"#ff2020":"#00ff00")+'">'+(v.flow+j*0.1).toFixed(1)+'</text>';
+  s+='<text x="738" y="205" text-anchor="middle" font-size="10" fill="#ff00ff">SP 52.00</text><text x="843" y="205" text-anchor="middle" font-size="10" fill="#ff00ff">TOT 88213'+(j%10)+'</text>';
+  s+='<text x="450" y="390" text-anchor="middle" font-size="12" fill="#ffffff">F1 MAIN   F2 TRENDS   F3 ALARMS   F4 SETUP   F5 MAINT</text>';
+  return s;
+}
+function alarmInd(x,y,pri){
+  if(pri===1)return '<rect x="'+(x-10)+'" y="'+(y-10)+'" width="20" height="20" fill="#C4281C"/><text x="'+x+'" y="'+(y+5)+'" text-anchor="middle" font-size="14" font-weight="700" fill="#fff">1</text>';
+  if(pri===2)return '<path d="M'+x+' '+(y-12)+' L'+(x+12)+' '+(y+9)+' L'+(x-12)+' '+(y+9)+' Z" fill="#E8C000" stroke="#14181D" stroke-width="1"/><text x="'+x+'" y="'+(y+6)+'" text-anchor="middle" font-size="12" font-weight="700" fill="#14181D">2</text>';
+  return '<path d="M'+(x-12)+' '+(y-9)+' L'+(x+12)+' '+(y-9)+' L'+x+' '+(y+12)+' Z" fill="#E07B00" stroke="#14181D" stroke-width="1"/><text x="'+x+'" y="'+(y+3)+'" text-anchor="middle" font-size="12" font-weight="700" fill="#14181D">3</text>';
+}
+/* vertical indicator: track, normal band, alarm ticks, pointer */
+function vInd(x,y,h,val,min,max,lo,hi,aLo,aHi){
+  function py(q){return y+h-h*(q-min)/(max-min);}
+  var s='<rect x="'+x+'" y="'+y+'" width="14" height="'+h+'" fill="#B4BABD" stroke="#5F676B" stroke-width="1"/>';
+  s+='<rect x="'+x+'" y="'+py(hi)+'" width="14" height="'+(py(lo)-py(hi))+'" fill="#8FA3B5"/>';
+  [aLo,aHi].forEach(function(a){if(a!==null)s+='<line x1="'+(x-4)+'" x2="'+(x+18)+'" y1="'+py(a)+'" y2="'+py(a)+'" stroke="#14181D" stroke-width="1.5"/>';});
+  var p=py(Math.max(min,Math.min(max,val)));
+  s+='<path d="M'+(x+16)+' '+p+' l12 -7 v14 z" fill="#14181D"/>';
+  return s;
+}
+function drawHP(v){
+  var s='<rect width="900" height="400" fill="#C9CDCF"/>', pri=F.fault?F.fault.pri:0, ft=F.fault?F.fault.t:"";
+  s+='<text x="20" y="28" font-size="15" font-weight="700" fill="#14181D">Pump station 1</text><text x="150" y="28" font-size="13" fill="#3E464A">Auto</text>';
+  /* pipes */
+  s+='<g stroke="#5F676B" stroke-width="3" fill="none"><path d="M200 300 H640"/><path d="M330 120 H676"/>';
+  PX.forEach(function(x){s+='<path d="M'+x+' 274 V120"/>';});
+  s+='</g>';
+  /* well */
+  s+='<rect x="50" y="70" width="150" height="250" fill="#BEC3C5" stroke="#5F676B" stroke-width="2"/>';
+  s+='<text x="50" y="62" font-size="13" fill="#3E464A">Wet well</text>';
+  s+=vInd(95,90,210,v.level,0,100,40,70,10,90);
+  s+='<text x="140" y="200" font-size="20" font-weight="'+(ft==="level"?700:500)+'" fill="#14181D">'+Math.round(v.level)+'</text><text x="140" y="218" font-size="12" fill="#3E464A">%</text>';
+  if(ft==="level")s+=alarmInd(150,165,pri);
+  /* pumps */
+  ["p1","p2","p3"].forEach(function(p,i){
+    var x=PX[i], st=v[p], run=st==="run", amps=p==="p1"?v.a1:0;
+    s+='<circle cx="'+x+'" cy="300" r="26" fill="'+(run?"#F4F5F5":"#8E9498")+'" stroke="#3E464A" stroke-width="2"/><path d="M'+(x-9)+' 289 L'+(x+13)+' 300 L'+(x-9)+' 311 Z" fill="none" stroke="#3E464A" stroke-width="1.5"/>';
+    s+='<text x="'+x+'" y="262" text-anchor="middle" font-size="13" fill="#3E464A">Pump '+(i+1)+'</text>';
+    s+='<text x="'+x+'" y="342" text-anchor="middle" font-size="14" font-weight="'+(st==="fault"?700:500)+'" fill="#14181D">'+(run?"Running":(st==="fault"?"Fault":"Stopped"))+'</text>';
+    /* amps bar: 0..16 A, normal 9..12, high limit 13 */
+    var bx=x-40, bw=80, ax=bx+bw*Math.min(amps,16)/16;
+    s+='<rect x="'+bx+'" y="362" width="'+bw+'" height="7" fill="#B4BABD" stroke="#5F676B" stroke-width=".8"/>';
+    s+='<rect x="'+(bx+bw*9/16)+'" y="362" width="'+(bw*3/16)+'" height="7" fill="#8FA3B5"/><line x1="'+(bx+bw*13/16)+'" x2="'+(bx+bw*13/16)+'" y1="359" y2="372" stroke="#14181D" stroke-width="1.5"/>';
+    if(run)s+='<path d="M'+ax+' 361 l-5 -8 h10 z" fill="#14181D"/>';
+    s+='<text x="'+(bx+bw+6)+'" y="370" font-size="11" fill="#3E464A">'+(run?f1(amps)+" A":"")+'</text>';
+    if(ft===p)s+=alarmInd(x+42,286,pri);
+  });
+  /* pressure, flow */
+  s+='<text x="700" y="68" font-size="13" fill="#3E464A">Pressure</text>'+vInd(705,80,120,v.press,0,100,45,60,40,65);
+  s+='<text x="742" y="146" font-size="18" font-weight="'+(ft==="press"?700:500)+'" fill="#14181D">'+Math.round(v.press)+'</text><text x="742" y="162" font-size="12" fill="#3E464A">psi</text>';
+  if(ft==="press")s+=alarmInd(756,112,pri);
+  s+='<text x="805" y="68" font-size="13" fill="#3E464A">Flow</text>'+vInd(810,80,120,v.flow,0,600,300,450,250,null);
+  s+='<text x="847" y="146" font-size="18" font-weight="'+(ft==="flow"?700:500)+'" fill="#14181D">'+Math.round(v.flow)+'</text><text x="847" y="162" font-size="12" fill="#3E464A">gpm</text>';
+  if(ft==="flow")s+=alarmInd(861,112,pri);
+  return s;
+}
+function drawFind(){
+  var v=vals();
+  $("f-svg").innerHTML=(F.style==="trad"?drawTrad(v):drawHP(v))+TARGETS;
+}
+function scores(){
+  ["trad","hp"].forEach(function(k){
+    var r=F.res[k];
+    $("r-"+k+"-n").textContent=r.n;$("r-"+k+"-a").textContent=r.n?f1(r.sum/r.n)+" s":".";$("r-"+k+"-w").textContent=r.w;
+  });
+}
+function fmsg(cls,txt){var m=$("f-msg");m.className="msg "+cls;m.textContent=txt;}
+function setStyle(s){
+  F.style=s;$("f-trad").setAttribute("aria-pressed",s==="trad"?"true":"false");$("f-hp").setAttribute("aria-pressed",s==="hp"?"true":"false");
+  clearFault();drawFind();
+}
+function clearFault(){
+  if(F.pending){clearTimeout(F.pending);F.pending=null;}
+  F.fault=null;F.t0=0;$("f-go").disabled=false;$("f-clock").textContent="0.0 s";
+}
+function inject(){
+  clearFault();drawFind();
+  var used=F.order[F.style];
+  if(used.length>=FAULTS.length)used.length=0;
+  var pool=FAULTS.filter(function(f){return used.indexOf(f.id)<0;});
+  var f=pool[Math.floor(Math.random()*pool.length)];
+  used.push(f.id);
+  $("f-go").disabled=true;
+  fmsg("warn","Watch the screen. Click the thing that is wrong as soon as you see it.");
+  F.pending=setTimeout(function(){F.pending=null;F.fault=f;F.t0=performance.now();drawFind();},1000+Math.random()*2000);
+}
+function pick(t){
+  if(!F.fault||!F.t0){if(!F.pending)fmsg("warn","Nothing is wrong yet. Press Inject a fault first.");return;}
+  var r=F.res[F.style];
+  if(t===F.fault.t){
+    var dt=(performance.now()-F.t0)/1000;
+    r.n++;r.sum+=dt;F.t0=0;$("f-go").disabled=false;$("f-clock").textContent=f1(dt)+" s";
+    fmsg("good","Found in "+f1(dt)+" s. "+F.fault.why);
+  }else{
+    r.w++;fmsg("bad","That one is normal. Keep looking.");
+  }
+  scores();
+}
+$("f-svg").addEventListener("click",function(e){var t=e.target.getAttribute&&e.target.getAttribute("data-t");if(t)pick(t);});
+$("f-svg").addEventListener("keydown",function(e){
+  if(e.key!=="Enter"&&e.key!==" ")return;
+  var t=e.target.getAttribute&&e.target.getAttribute("data-t");if(t){e.preventDefault();e.stopPropagation();pick(t);}
+});
+$("f-trad").addEventListener("click",function(){setStyle("trad");});
+$("f-hp").addEventListener("click",function(){setStyle("hp");});
+$("f-go").addEventListener("click",inject);
+$("f-clr").addEventListener("click",function(){clearFault();drawFind();fmsg("warn","Normal operation. Press Inject a fault when you are ready.");});
+$("f-reset").addEventListener("click",function(){F.res={trad:{n:0,sum:0,w:0},hp:{n:0,sum:0,w:0}};scores();});
+
+/* ================= panel 2: is this value all right ================= */
+var V={sc:"steady",val:52,hist:[],paused:false,N:120};
+(function(){for(var i=0;i<V.N;i++)V.hist.push(52+(Math.random()-.5)*1.2);})();
+function vStep(){
+  var n=(Math.random()-.5);
+  if(V.sc==="steady")V.val+= (52-V.val)*0.08 + n*0.9;
+  else if(V.sc==="noisy")V.val=52+Math.sin(Date.now()/900)*3.2+n*4;
+  else if(V.sc==="drift")V.val=Math.min(71,V.val+0.11+n*0.5);
+  else V.val=null;
+  V.hist.push(V.val);if(V.hist.length>V.N)V.hist.shift();
+}
+function slope(){ /* psi per sample over the last 30 good samples */
+  var h=V.hist.slice(-30).filter(function(x){return x!==null;});
+  if(h.length<10)return 0;
+  var n=h.length,sx=0,sy=0,sxy=0,sxx=0,i;
+  for(i=0;i<n;i++){sx+=i;sy+=h[i];sxy+=i*h[i];sxx+=i*i;}
+  return (n*sxy-sx*sy)/(n*sxx-sx*sx);
+}
+var TICK=0.5; /* seconds of process time per sample */
+function drawValue(){
+  var v=V.val, lost=v===null, s, i;
+  /* A: the scaled value as a naive screen prints it. An open 4-20 mA loop reads 0 mA, which scales to -25 psi. */
+  $("v-num").textContent=lost?"-25.0":f1(v);
+  /* B */
+  var y0=20,h=150; function py(q){return y0+h-h*q/100;}
+  s='<rect width="300" height="200" fill="#C9CDCF"/>';
+  s+='<rect x="60" y="'+y0+'" width="22" height="'+h+'" fill="#B4BABD" stroke="#5F676B"/>';
+  s+='<rect x="60" y="'+py(60)+'" width="22" height="'+(py(45)-py(60))+'" fill="#8FA3B5"/>';
+  [[40,"L 40"],[65,"H 65"]].forEach(function(a){s+='<line x1="52" x2="90" y1="'+py(a[0])+'" y2="'+py(a[0])+'" stroke="#14181D" stroke-width="1.5"/><text x="48" y="'+(py(a[0])+4)+'" text-anchor="end" font-size="11" fill="#3E464A">'+a[1]+'</text>';});
+  s+='<text x="60" y="'+(y0+h+16)+'" font-size="11" fill="#3E464A">0</text><text x="60" y="'+(y0-6)+'" font-size="11" fill="#3E464A">100</text>';
+  var al=!lost&&(v>65||v<40);
+  if(lost){
+    s+='<g stroke="#5F676B" stroke-width="1.5">';for(i=0;i<8;i++)s+='<line x1="60" x2="82" y1="'+(y0+i*20)+'" y2="'+(y0+i*20+18)+'"/>';s+='</g>';
+    s+='<text x="110" y="92" font-size="30" font-weight="700" fill="#14181D">????</text><text x="110" y="116" font-size="14" fill="#14181D">psi   Bad signal</text>'+alarmInd(236,84,2);
+  }else{
+    s+='<path d="M86 '+py(Math.max(0,Math.min(100,v)))+' l14 -8 v16 z" fill="#14181D"/>';
+    s+='<text x="110" y="92" font-size="30" font-weight="'+(al?700:500)+'" fill="#14181D">'+f1(v)+'</text><text x="110" y="116" font-size="14" fill="#3E464A">psi</text>';
+    if(al)s+=alarmInd(236,84,2);
+  }
+  $("v-ind").innerHTML=s;
+  $("v-indtxt").textContent=lost?"The input is below 4 mA. The value is not to be believed.":(v>65?"Above the high alarm limit.":(v<40?"Below the low alarm limit.":(v>60||v<45?"Outside the normal range, not yet in alarm.":"In the normal range.")));
+  /* C */
+  var X0=34,W=256,Y0=14,H=160; function ty(q){return Y0+H-H*(q-30)/45;} /* 30..75 psi window */
+  s='<rect width="300" height="200" fill="#C9CDCF"/><rect x="'+X0+'" y="'+Y0+'" width="'+W+'" height="'+H+'" fill="#D6D9DA" stroke="#5F676B"/>';
+  s+='<rect x="'+X0+'" y="'+ty(60)+'" width="'+W+'" height="'+(ty(45)-ty(60))+'" fill="#B9C6D2"/>';
+  [40,65].forEach(function(a){s+='<line x1="'+X0+'" x2="'+(X0+W)+'" y1="'+ty(a)+'" y2="'+ty(a)+'" stroke="#14181D" stroke-width="1" stroke-dasharray="5 4"/><text x="'+(X0-4)+'" y="'+(ty(a)+4)+'" text-anchor="end" font-size="10" fill="#3E464A">'+a+'</text>';});
+  var d="",pen=false;
+  V.hist.forEach(function(q,k){
+    if(q===null){pen=false;return;}
+    var x=X0+W*k/(V.N-1), y=ty(Math.max(30,Math.min(75,q)));
+    d+=(pen?"L":"M")+x.toFixed(1)+" "+y.toFixed(1)+" ";pen=true;
+  });
+  s+='<path d="'+d+'" fill="none" stroke="#14181D" stroke-width="1.8"/>';
+  s+='<text x="'+X0+'" y="192" font-size="10" fill="#3E464A">1 min ago</text><text x="'+(X0+W)+'" y="192" text-anchor="end" font-size="10" fill="#3E464A">now</text>';
+  $("v-tr").innerHTML=s;
+  var m=slope()/TICK, txt; /* psi per second */
+  if(lost)txt="The line stops where the signal was lost.";
+  else if(v>65)txt="In high alarm. The trend shows how it got here.";
+  else if(m>0.05)txt="Rising about "+f1(m*60)+" psi per minute. High alarm in about "+Math.max(1,Math.round((65-v)/m))+" s at this rate.";
+  else if(V.sc==="noisy")txt="Swinging inside the normal band, with no direction to it.";
+  else txt="Flat for the last minute.";
+  $("v-trtxt").textContent=txt;
+}
+Array.prototype.forEach.call(document.querySelectorAll("[data-sc]"),function(b){
+  b.addEventListener("click",function(){
+    var sc=b.getAttribute("data-sc");
+    if(V.sc==="lost"&&sc!=="lost")V.val=52;
+    if(sc==="drift"&&(V.val===null||V.val>60))V.val=52;
+    V.sc=sc;
+    Array.prototype.forEach.call(document.querySelectorAll("[data-sc]"),function(x){x.setAttribute("aria-pressed",x===b?"true":"false");});
+    if(V.paused){vStep();drawValue();}
+  });
+});
+$("v-pause").addEventListener("click",function(){V.paused=!V.paused;this.setAttribute("aria-pressed",V.paused?"true":"false");});
+
+/* ================= panel 3: alarm and acknowledge ================= */
+var A={cond:false,unack:false,latch:true,count:0,pulse:null};
+function aState(){
+  var shown=A.latch?(A.cond||A.unack):A.cond;
+  if(!shown)return 0;
+  if(!A.latch)return 2;
+  if(A.cond&&A.unack)return 1;
+  if(A.cond)return 2;
+  return 3;
+}
+function drawAlarm(){
+  var st=aState(), i, line=$("a-line");
+  for(i=0;i<4;i++)$("s-"+i).classList.toggle("now",A.latch?i===st:(i===(A.cond?2:0)));
+  $("a-cond").setAttribute("aria-pressed",A.cond?"true":"false");
+  $("a-l1").setAttribute("aria-pressed",A.latch?"true":"false");$("a-l0").setAttribute("aria-pressed",A.latch?"false":"true");
+  $("a-ack").disabled=!A.latch;
+  if(st===0)line.innerHTML='<span style="color:#3E464A">Alarm list: empty</span>';
+  else if(st===1)line.innerHTML='<span class="ind flash">1</span><b>Wet well level high-high</b><span>92 %. Check the inlet and start the standby pump.</span>';
+  else if(st===2)line.innerHTML='<span class="ind">1</span><b>Wet well level high-high</b><span>'+(A.latch?"Acknowledged. Still above 90 %.":"Above 90 %.")+'</span>';
+  else line.innerHTML='<span class="ind hollow">1</span><b>Wet well level high-high</b><span>Cleared. Not yet acknowledged.</span>';
+  var b=function(x){return x?"1":"0";};
+  $("a-code").textContent=A.latch?
+    "Rung 1   Ack_PB                     unlatch  HiHi.Unack\n"+
+    "Rung 2   HiHi.Cond, rising edge     latch    HiHi.Unack\n"+
+    "Rung 3   HiHi.Cond OR HiHi.Unack    coil     HiHi.Shown\n\n"+
+    "HiHi.Cond = "+b(A.cond)+"    HiHi.Unack = "+b(A.unack)+"    HiHi.Shown = "+b(A.cond||A.unack):
+    "Rung 1   HiHi.Cond                  coil     HiHi.Shown\n\n"+
+    "HiHi.Cond = "+b(A.cond)+"    HiHi.Shown = "+b(A.cond);
+  $("a-log").textContent="Occurrences: "+A.count+"."+(!A.latch&&A.count?" How many of them did the operator see?":"");
+}
+function setCond(c){
+  if(c&&!A.cond){A.count++;if(A.latch)A.unack=true;}
+  A.cond=c;drawAlarm();
+}
+$("a-cond").addEventListener("click",function(){if(A.pulse){clearTimeout(A.pulse);A.pulse=null;}setCond(!A.cond);});
+$("a-pulse").addEventListener("click",function(){
+  if(A.pulse)clearTimeout(A.pulse);
+  setCond(false);setCond(true);
+  A.pulse=setTimeout(function(){A.pulse=null;setCond(false);},500);
+});
+$("a-ack").addEventListener("click",function(){A.unack=false;drawAlarm();});
+$("a-l1").addEventListener("click",function(){A.latch=true;drawAlarm();});
+$("a-l0").addEventListener("click",function(){A.latch=false;A.unack=false;drawAlarm();});
+
+var SORT=[
+ ["Wet well level high-high",1,"Alarm. Somebody has to act before the well overflows."],
+ ["Pump 1 started",0,"Event. It is what the station is supposed to do."],
+ ["Pump 2 failed to start",1,"Alarm. The standby did not come in and somebody has to find out why."],
+ ["Lead pump changed to pump 2",0,"Event. Alternation is normal operation."],
+ ["Level transmitter signal out of range",1,"Alarm. The station is running blind on its main measurement."],
+ ["Operator changed the high setpoint to 72 %",0,"Event. Log who and when. Nobody has to respond to it."]
+];
+var sorted={};
+function buildSort(){
+  var tb=$("a-sort").querySelector("tbody"), h="";
+  SORT.forEach(function(r,i){
+    h+='<tr><td>'+r[0]+'<div class="res" id="q-r'+i+'"></div></td><td><span class="seg"><button type="button" class="sm" data-q="'+i+'" data-a="1" aria-pressed="false">Alarm</button><button type="button" class="sm" data-q="'+i+'" data-a="0" aria-pressed="false">Event</button></span></td></tr>';
+  });
+  tb.innerHTML=h;
+  tb.addEventListener("click",function(e){
+    var q=e.target.getAttribute("data-q");if(q===null)return;
+    var a=+e.target.getAttribute("data-a"), r=SORT[+q], ok=a===r[1];
+    sorted[q]=ok;
+    Array.prototype.forEach.call(tb.querySelectorAll('[data-q="'+q+'"]'),function(x){x.setAttribute("aria-pressed",x===e.target?"true":"false");});
+    var el=$("q-r"+q);el.textContent=(ok?"Yes. ":"Look again. ")+r[2];el.style.color=ok?"var(--good)":"var(--bad)";
+    var n=0,c=0,k;for(k in sorted){n++;if(sorted[k])c++;}
+    $("a-score").textContent=n+" of 6 sorted, "+c+" right.";
+  });
+}
+
+/* ---------- clock ---------- */
+var tick=0;
+setInterval(function(){
+  tick++;
+  if(F.fault&&F.t0)$("f-clock").textContent=f1((performance.now()-F.t0)/1000)+" s";
+  if(tick%10===0&&F.style==="trad"&&$("p-find").classList.contains("on")){F.jit=(F.jit+1)%10;drawFind();}
+  if(tick%5===0&&!V.paused&&$("p-value").classList.contains("on")){vStep();drawValue();}
+},100);
+
+/* ---------- tabs and embedding ---------- */
+var nm=window.name||"", EMBED=nm.indexOf("embed")===0;
+var ROUTE=(nm.split(":")[1]||"")||(location.hash||"").replace("#","");
+var PANELS=["find","value","alarm"];
+function setPanel(p){
+  if(PANELS.indexOf(p)<0)p="find";
+  PANELS.forEach(function(x){
+    $("p-"+x).classList.toggle("on",x===p);
+    $("tab-"+x).setAttribute("aria-pressed",x===p?"true":"false");
+  });
+  if(p==="value")drawValue();
+}
+Array.prototype.forEach.call(document.querySelectorAll(".tabs button"),function(b){
+  b.addEventListener("click",function(){setPanel(b.getAttribute("data-p"));});
+});
+window.addEventListener("hashchange",function(){if(!EMBED)setPanel((location.hash||"").replace("#",""));});
+if(EMBED){document.body.classList.add("embed");if(ROUTE)document.body.classList.add("notabs");}
+drawFind();scores();drawValue();drawAlarm();buildSort();setPanel(ROUTE);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,746 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Relay Explorer</title>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+  :root{
+    --ground:#EDEFEE; --panel:#FAFBFA; --ink:#14181D; --soft:#5A646B;
+    --rule:#C6CFD2; --rule-soft:#DFE5E6;
+    --live:#C87A00; --live-soft:#F6E6C8; --dead:#98A2A8;
+    --fault:#6E2F2A; --fault-soft:#F2E6E3;
+    --shadow:0 1px 0 rgba(20,24,29,.05), 0 8px 24px -18px rgba(20,24,29,.5);
+  }
+  @media (prefers-color-scheme: dark){
+    :root:not([data-theme="light"]){
+      --ground:#14181A; --panel:#1C2124; --ink:#E7ECEC; --soft:#98A3A8;
+      --rule:#394246; --rule-soft:#2A3134;
+      --live:#F0A63A; --live-soft:#3A2C12; --dead:#5C666B;
+      --fault:#E08C82; --fault-soft:#3A2320;
+      --shadow:0 1px 0 rgba(0,0,0,.3), 0 8px 24px -18px #000;
+    }
+  }
+  :root[data-theme="dark"]{
+    --ground:#14181A; --panel:#1C2124; --ink:#E7ECEC; --soft:#98A3A8;
+    --rule:#394246; --rule-soft:#2A3134;
+    --live:#F0A63A; --live-soft:#3A2C12; --dead:#5C666B;
+    --fault:#E08C82; --fault-soft:#3A2320;
+    --shadow:0 1px 0 rgba(0,0,0,.3), 0 8px 24px -18px #000;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--ground);color:var(--ink);
+       font-family:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+       font-size:16px;line-height:1.6;-webkit-font-smoothing:antialiased;
+       -webkit-text-size-adjust:100%;text-size-adjust:100%}
+  .wrap{max-width:1000px;margin:0 auto;padding:2.5rem 1.25rem 5rem}
+  .eyebrow{font-family:"Barlow Semi Condensed",sans-serif;font-weight:600;
+           text-transform:uppercase;letter-spacing:.14em;font-size:.8rem;color:var(--soft);margin:0 0 .4rem}
+  h1{font-family:"Barlow Semi Condensed",sans-serif;font-weight:700;font-size:2.9rem;
+     line-height:1.05;margin:0 0 .6rem;letter-spacing:-.01em;text-wrap:balance}
+  .lede{max-width:62ch;color:var(--soft);margin:0 0 2.5rem}
+  .station{background:var(--panel);border:1px solid var(--rule);border-radius:4px;
+           box-shadow:var(--shadow);margin:0 0 1.75rem;overflow:hidden}
+  .station > header{display:flex;align-items:baseline;gap:.9rem;padding:1rem 1.35rem;
+                    border-bottom:1px solid var(--rule-soft)}
+  .num{font-family:"IBM Plex Mono",monospace;font-size:.85rem;font-weight:600;color:var(--live);
+       letter-spacing:.06em}
+  .station h2{font-family:"Barlow Semi Condensed",sans-serif;font-weight:600;font-size:1.5rem;
+              margin:0;letter-spacing:.01em}
+  .station .sub{margin-left:auto;font-size:.85rem;color:var(--soft);text-align:right}
+  .body{padding:1.35rem}
+  .stage{width:100%;overflow-x:auto;background:var(--panel);border-radius:3px}
+  svg{display:block;margin:0 auto;max-width:100%;height:auto}
+  .controls{display:flex;flex-wrap:wrap;gap:.6rem;align-items:center;margin:1.1rem 0 0;
+            padding-top:1.1rem;border-top:1px solid var(--rule-soft)}
+  button{font-family:"Barlow Semi Condensed",sans-serif;font-weight:600;font-size:.95rem;
+         letter-spacing:.05em;text-transform:uppercase;cursor:pointer;
+         background:var(--panel);color:var(--ink);border:1.5px solid var(--rule);
+         border-radius:3px;padding:.5rem 1rem;transition:background .12s,border-color .12s}
+  button:hover{border-color:var(--live)}
+  button:focus-visible{outline:2px solid var(--live);outline-offset:2px}
+  button[aria-pressed="true"]{background:var(--live-soft);border-color:var(--live);color:var(--ink)}
+  .hint{font-size:.9rem;color:var(--soft);margin:.9rem 0 0;max-width:66ch}
+  .readout{display:flex;flex-wrap:wrap;gap:1.4rem;margin:1rem 0 0;
+           font-family:"IBM Plex Mono",monospace;font-size:.9rem;font-variant-numeric:tabular-nums}
+  .readout div{display:flex;flex-direction:column;gap:.15rem}
+  .readout span:first-child{font-size:.72rem;letter-spacing:.1em;text-transform:uppercase;
+                            color:var(--soft);font-family:"Barlow Semi Condensed",sans-serif;font-weight:600}
+  .val{font-weight:600}
+  .val.on{color:var(--live)}
+  .faults{display:flex;flex-wrap:wrap;gap:.5rem;margin:.9rem 0 0}
+  .faults button[aria-pressed="true"]{background:var(--fault-soft);border-color:var(--fault);color:var(--fault)}
+  .verdict{margin:1rem 0 0;padding:.85rem 1rem;border-left:3px solid var(--rule);
+           background:var(--ground);border-radius:0 3px 3px 0;font-size:.95rem}
+  .verdict.bad{border-left-color:var(--fault);color:var(--fault)}
+  .verdict.good{border-left-color:var(--live)}
+  footer{margin-top:2.5rem;padding-top:1.25rem;border-top:1px solid var(--rule);
+         font-size:.85rem;color:var(--soft);max-width:66ch}
+  .wire{stroke:var(--dead);stroke-width:3;fill:none;transition:stroke .16s}
+  .wire.hot{stroke:var(--live)}
+  .part{stroke:var(--ink);fill:none;stroke-width:2}
+  .fill{fill:var(--panel);stroke:var(--ink);stroke-width:2}
+  .lbl{font-family:"Barlow Semi Condensed",sans-serif;font-size:14px;font-weight:600;fill:var(--ink)}
+  .tiny{font-family:"IBM Plex Mono",monospace;font-size:12px;fill:var(--soft)}
+  .anno{font-family:"IBM Plex Sans",sans-serif;font-size:13px;fill:var(--soft)}
+  .mover{transition:transform .22s cubic-bezier(.4,1.4,.6,1);transform-box:view-box}
+  @media (prefers-reduced-motion:reduce){ .mover{transition:none} }
+  .lamp{fill:var(--panel);stroke:var(--ink);stroke-width:2;transition:fill .16s}
+  .lamp.on{fill:var(--live)}
+  /* panel 04: bench wire colours and current dots */
+  :root{--wred:#B3261E;--wblk:#2B3035;--wgrn:#3E8E41}
+  @media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){--wred:#E0675D;--wblk:#8A949A;--wgrn:#5DAA5F} }
+  :root[data-theme="dark"]{--wred:#E0675D;--wblk:#8A949A;--wgrn:#5DAA5F}
+  .qw{fill:none;stroke-width:3;stroke-linejoin:round}
+  .qred{stroke:var(--wred)} .qblk{stroke:var(--wblk)} .qbad{stroke-width:4}
+  .qflow{fill:none;stroke:var(--live);stroke-width:5;stroke-linecap:round;stroke-linejoin:round;
+         stroke-dasharray:.1 13;animation:qf .7s linear infinite}
+  .qflow.bad{stroke:var(--fault);animation-duration:.22s}
+  .qflow.kick{animation-duration:.45s}
+  @keyframes qf{to{stroke-dashoffset:-13.1}}
+  @media (prefers-reduced-motion:reduce){ .qflow{animation:none;stroke-dasharray:5 7} }
+</style>
+
+</head>
+<body>
+<div class="wrap">
+  <p class="eyebrow">EET 2410 &middot; Mechatronics I</p>
+  <h1>Relay Explorer</h1>
+  <p class="lede">Three things students consistently get wrong about relays, in the order they get
+    wrong: what is physically moving inside, why one relay shows up in three different places on a
+    drawing, and why a circuit keeps running after you let go of the button. Energize things and watch. The last panel puts the
+    same relay in its socket on the bench and shows where the current goes.</p>
+
+  <!-- 01 -->
+  <section class="station">
+    <header>
+      <span class="num">01</span>
+      <h2>Inside the relay</h2>
+      <span class="sub">Omron MY2N-D2 &middot; 24 VDC coil</span>
+    </header>
+    <div class="body">
+      <div class="stage">
+        <svg id="sv1" viewBox="0 0 660 320" role="img" aria-label="Cutaway of a relay: coil, core, pivoting armature with a moving contact, spring, and fixed normally closed and normally open contacts">
+          <rect x="14" y="14" width="632" height="292" rx="5" fill="none" stroke="var(--rule)" stroke-width="1.5"/>
+
+          <!-- fixed anchors -->
+          <line x1="404" y1="46" x2="470" y2="46" stroke="var(--rule)" stroke-width="6" stroke-linecap="round"/>
+          <line x1="70" y1="112" x2="70" y2="192" stroke="var(--rule)" stroke-width="6" stroke-linecap="round"/>
+
+          <!-- COM terminal -->
+          <line x1="46" y1="150" x2="104" y2="150" class="part"/>
+          <circle cx="41" cy="150" r="5" class="fill"/>
+          <text x="41" y="176" text-anchor="middle" class="lbl">9</text>
+          <text x="41" y="192" text-anchor="middle" class="tiny">COM</text>
+
+          <!-- fixed contacts -->
+          <rect x="444" y="104" width="16" height="9" rx="1.5" fill="var(--ink)"/>
+          <line x1="460" y1="108" x2="560" y2="108" class="part"/>
+          <circle cx="565" cy="108" r="5" class="fill"/>
+          <text x="586" y="106" class="lbl">1</text><text x="586" y="122" class="tiny">NC</text>
+
+          <rect x="444" y="187" width="16" height="9" rx="1.5" fill="var(--ink)"/>
+          <line x1="460" y1="191" x2="560" y2="191" class="part"/>
+          <circle cx="565" cy="191" r="5" class="fill"/>
+          <text x="586" y="189" class="lbl">5</text><text x="586" y="205" class="tiny">NO</text>
+
+          <!-- coil and core -->
+          <rect x="228" y="204" width="124" height="86" rx="3" fill="var(--live-soft)" stroke="var(--ink)" stroke-width="2" id="coilbody" opacity=".3"/>
+          <g stroke="var(--ink)" stroke-width="1.5" fill="none" opacity=".8">
+            <path d="M228,218 h124 M228,232 h124 M228,246 h124 M228,260 h124 M228,274 h124"/>
+          </g>
+          <rect x="274" y="188" width="32" height="102" class="fill"/>
+          <text x="290" y="308" text-anchor="middle" class="lbl">COIL   13 (&minus;)  14 (+)</text>
+          <text x="352" y="184" class="tiny">steel core</text>
+
+          <!-- armature: pivots at COM, carries the moving contact at its tip -->
+          <g id="arm" class="mover" style="transform-origin:110px 150px">
+            <rect x="104" y="142" width="336" height="16" rx="3" class="fill"/>
+            <rect x="432" y="138" width="14" height="24" rx="2" fill="var(--ink)"/>
+            <text x="250" y="134" text-anchor="middle" class="lbl">ARMATURE</text>
+            <path d="M410,142 l0,-12 l-9,-4 l18,-7 l-18,-7 l18,-7 l-9,-4 l0,-11" class="part" stroke-width="1.8"/>
+          </g>
+          <circle cx="110" cy="150" r="5" fill="var(--ink)"/>
+          <text x="110" y="128" text-anchor="middle" class="tiny">pivot</text>
+          <text x="478" y="50" class="tiny">spring</text>
+        </svg>
+      </div>
+      <div class="controls">
+        <button id="b1" aria-pressed="false">Energize coil</button>
+      </div>
+      <p class="hint" id="s1note" style="margin-top:.8rem"></p>
+      <div class="readout">
+        <div><span>Coil 13-14</span><span class="val" id="r1a">0 V</span></div>
+        <div><span>9 to 1 (NC)</span><span class="val" id="r1b">0.0 &#937;</span></div>
+        <div><span>9 to 5 (NO)</span><span class="val" id="r1c">OL</span></div>
+      </div>
+      <p class="hint">Those are the real pin numbers on the relay in your lab. 13 and 14 are the coil,
+        9 is the common of the first contact set, 1 is its normally closed terminal and 5 its normally
+        open. The second set is 12, 4 and 8, wired identically. Note that nothing about the word
+        "normally" refers to what the machine is doing. It means the coil is off.</p>
+    </div>
+  </section>
+
+  <!-- 02 -->
+  <section class="station">
+    <header>
+      <span class="num">02</span>
+      <h2>One relay, three places on the drawing</h2>
+      <span class="sub">Coil and contact cross-reference</span>
+    </header>
+    <div class="body">
+      <div class="stage">
+        <svg id="sv2" viewBox="0 0 640 300" role="img" aria-label="Three ladder rungs sharing the label CR1">
+          <line x1="60" y1="34" x2="60" y2="266" stroke="var(--ink)" stroke-width="3"/>
+          <line x1="580" y1="34" x2="580" y2="266" stroke="var(--ink)" stroke-width="3"/>
+          <text x="60" y="24" text-anchor="middle" class="lbl">L1</text>
+          <text x="580" y="24" text-anchor="middle" class="lbl">L2</text>
+
+          <!-- rung 1 -->
+          <path id="w1a" class="wire hot" d="M60,70 H240"/>
+          <path id="w1b" class="wire" d="M276,70 H470"/>
+          <path id="w1c" class="wire" d="M504,70 H580"/>
+          <g class="part"><line x1="240" y1="52" x2="240" y2="88"/><line x1="276" y1="52" x2="276" y2="88"/></g>
+          <line id="pbclose" x1="240" y1="70" x2="276" y2="70" stroke="var(--live)" stroke-width="3.5" opacity="0"/>
+          <text x="258" y="44" text-anchor="middle" class="lbl">PB1</text>
+          <path id="coil2" d="M470,70 a17,17 0 0 1 34,0 M470,70 a17,17 0 0 0 34,0" fill="none" stroke="var(--dead)" stroke-width="3"/>
+          <text x="487" y="44" text-anchor="middle" class="lbl">CR1</text>
+
+          <!-- rung 2 -->
+          <path id="w2a" class="wire hot" d="M60,160 H240"/>
+          <path id="w2b" class="wire" d="M276,160 H470"/>
+          <path id="w2c" class="wire" d="M504,160 H580"/>
+          <g class="part"><line x1="240" y1="142" x2="240" y2="178"/><line x1="276" y1="142" x2="276" y2="178"/></g>
+          <line id="c2close" x1="240" y1="160" x2="276" y2="160" stroke="var(--live)" stroke-width="3.5" opacity="0"/>
+          <text x="258" y="134" text-anchor="middle" class="lbl">CR1-1</text>
+          <text x="258" y="196" text-anchor="middle" class="tiny">NO</text>
+          <circle id="lt1" class="lamp" cx="487" cy="160" r="16"/>
+          <line x1="476" y1="149" x2="498" y2="171" class="part" stroke-width="1.5"/>
+          <line x1="498" y1="149" x2="476" y2="171" class="part" stroke-width="1.5"/>
+          <text x="487" y="134" text-anchor="middle" class="lbl">LT1</text>
+
+          <!-- rung 3 -->
+          <path id="w3a" class="wire hot" d="M60,244 H240"/>
+          <path id="w3b" class="wire hot" d="M276,244 H470"/>
+          <path id="w3c" class="wire hot" d="M504,244 H580"/>
+          <g class="part"><line x1="240" y1="226" x2="240" y2="262"/><line x1="276" y1="226" x2="276" y2="262"/></g>
+          <line x1="236" y1="264" x2="280" y2="224" class="part" stroke-width="2.5"/>
+          <line id="c3close" x1="240" y1="244" x2="276" y2="244" stroke="var(--live)" stroke-width="3.5"/>
+          <text x="258" y="218" text-anchor="middle" class="lbl">CR1-2</text>
+          <text x="258" y="280" text-anchor="middle" class="tiny">NC</text>
+          <circle id="lt2" class="lamp on" cx="487" cy="244" r="16"/>
+          <line x1="476" y1="233" x2="498" y2="255" class="part" stroke-width="1.5"/>
+          <line x1="498" y1="233" x2="476" y2="255" class="part" stroke-width="1.5"/>
+          <text x="487" y="218" text-anchor="middle" class="lbl">LT2</text>
+        </svg>
+      </div>
+      <div class="controls">
+        <button id="b2" aria-pressed="false">Press and hold PB1</button>
+      </div>
+      <p class="hint">CR1 appears three times and there is only one relay. The coil is on rung 1. Its
+        contacts are on rungs 2 and 3, drawn wherever the circuit needs them, which is often several
+        pages away on a real drawing. The label is the only thing connecting them. Get in the habit of
+        reading a drawing by hunting down every place a label appears before deciding what a circuit does.</p>
+    </div>
+  </section>
+
+  <!-- 03 -->
+  <section class="station">
+    <header>
+      <span class="num">03</span>
+      <h2>The seal-in circuit, and three ways to break it</h2>
+      <span class="sub">Lab 2.1, exercise 6</span>
+    </header>
+    <div class="body">
+      <div class="stage">
+        <svg id="sv3" viewBox="0 0 640 260" role="img" aria-label="Start-stop seal-in circuit with fault switches">
+          <line x1="50" y1="34" x2="50" y2="226" stroke="var(--ink)" stroke-width="3"/>
+          <line x1="592" y1="34" x2="592" y2="226" stroke="var(--ink)" stroke-width="3"/>
+          <text x="50" y="24" text-anchor="middle" class="lbl">L1</text>
+          <text x="592" y="24" text-anchor="middle" class="lbl">L2</text>
+
+          <path id="s1" class="wire" d="M50,96 H150"/>
+          <g class="part"><line x1="150" y1="78" x2="150" y2="114"/><line x1="186" y1="78" x2="186" y2="114"/></g>
+          <line id="stopbar" x1="146" y1="116" x2="190" y2="76" class="part" stroke-width="2.5"/>
+          <text x="168" y="70" text-anchor="middle" class="lbl">STOP</text>
+          <text x="168" y="134" text-anchor="middle" class="tiny" id="stoptype">NC</text>
+
+          <path id="s2" class="wire" d="M186,96 H262"/>
+          <g class="part"><line x1="262" y1="78" x2="262" y2="114"/><line x1="298" y1="78" x2="298" y2="114"/></g>
+          <line id="startbar" x1="262" y1="96" x2="298" y2="96" stroke="var(--live)" stroke-width="3.5" opacity="0"/>
+          <text x="280" y="70" text-anchor="middle" class="lbl">START</text>
+
+          <!-- seal branch -->
+          <g id="sealgrp">
+            <path id="s5" class="wire" d="M224,96 V166 H262"/>
+            <g class="part"><line x1="262" y1="148" x2="262" y2="184"/><line x1="298" y1="148" x2="298" y2="184"/></g>
+            <line id="sealbar" x1="262" y1="166" x2="298" y2="166" stroke="var(--live)" stroke-width="3.5" opacity="0"/>
+            <path id="s6" class="wire" d="M298,166 H336 V96"/>
+            <text x="280" y="204" text-anchor="middle" class="lbl">CR1-1</text>
+            <text x="280" y="220" text-anchor="middle" class="tiny">seal</text>
+          </g>
+
+          <path id="s3" class="wire" d="M298,96 H440"/>
+          <path id="coil3" d="M440,96 a17,17 0 0 1 34,0 M440,96 a17,17 0 0 0 34,0" fill="none" stroke="var(--dead)" stroke-width="3"/>
+          <text x="457" y="70" text-anchor="middle" class="lbl">CR1</text>
+          <path id="s4" class="wire" d="M474,96 H592"/>
+          <path id="brk" d="M118,80 L134,112" stroke="var(--fault)" stroke-width="3" opacity="0"/>
+        </svg>
+      </div>
+      <div class="controls">
+        <button id="bstart">Start</button>
+        <button id="bstop">Stop</button>
+      </div>
+      <div class="faults">
+        <button id="f1" aria-pressed="false">Remove the seal contact</button>
+        <button id="f2" aria-pressed="false">Wire STOP normally open</button>
+        <button id="f3" aria-pressed="false">Break the wire to STOP</button>
+      </div>
+      <div class="verdict" id="verdict">Press Start. The coil energizes, its own contact CR1-1 closes
+        around the Start button, and the circuit holds itself on after you let go. That is the seal.</div>
+      <p class="hint">Every one of those three faults is something that happens on a real panel, and two
+        of them are things students wire by accident in this lab. Try each one, then work out what you
+        would see at the bench and how you would find it with a meter.</p>
+    </div>
+  </section>
+
+  <!-- 04 -->
+  <section class="station">
+    <header>
+      <span class="num">04</span>
+      <h2>On the bench: the relay in its socket, and where the current goes</h2>
+      <span class="sub">Lab 2.1, exercise 1 &middot; Omron MY2N-D2</span>
+    </header>
+    <div class="body">
+      <div class="stage">
+        <svg id="sv4" viewBox="0 0 1040 440" role="img" aria-label="Lab 2.1 exercise 1 wired on the bench: a 24 volt supply, pushbutton PB1, the Omron MY2N-D2 relay in its socket with numbered screw terminals, and two indicator lamps, with the matching ladder drawing beside it. Moving dots show conventional current.">
+          <!-- supply -->
+          <rect x="8" y="150" width="48" height="140" rx="4" class="fill"/>
+          <text x="32" y="222" text-anchor="middle" class="lbl" transform="rotate(-90 32 222)">24 VDC</text>
+          <text x="32" y="170" text-anchor="middle" class="lbl" fill="var(--wred)" style="fill:var(--wred)">+</text>
+          <text x="32" y="282" text-anchor="middle" class="lbl">&minus;</text>
+
+          <!-- buses -->
+          <path class="qw qred" d="M32,150 V24 H520"/>
+          <path class="qw qblk" d="M32,290 V416 H680"/>
+          <text x="66" y="16" class="tiny" style="fill:var(--wred)">+24 V</text>
+          <text x="66" y="434" class="tiny">0 V</text>
+
+          <!-- pushbutton station -->
+          <text x="185" y="140" text-anchor="middle" class="lbl">PB1 &middot; NO</text>
+          <rect x="120" y="150" width="130" height="100" rx="4" class="fill"/>
+          <path class="qw qred" d="M108,24 V264 H150 V249"/>
+          <g id="qcap" class="mover"><circle cx="185" cy="176" r="15" fill="var(--wgrn)" stroke="var(--ink)" stroke-width="2"/>
+            <line x1="185" y1="191" x2="185" y2="203" class="part"/>
+            <line x1="142" y1="203" x2="228" y2="203" class="part" stroke-width="3"/></g>
+          <path class="part" d="M150,231 V212 M220,212 V231" stroke-width="1.6"/>
+          <circle cx="150" cy="211" r="3" fill="var(--ink)"/><circle cx="220" cy="211" r="3" fill="var(--ink)"/>
+          <circle cx="150" cy="240" r="8" class="fill"/><text x="138" y="232" text-anchor="end" class="tiny">3</text>
+          <circle cx="220" cy="240" r="8" class="fill"/><text x="236" y="232" class="tiny">4</text>
+
+          <!-- coil wiring: normal and reversed -->
+          <g id="qcoilN">
+            <path class="qw qred" d="M220,249 V370 H321"/>
+            <path class="qw qblk" d="M390,379 V416"/>
+          </g>
+          <g id="qcoilR" style="display:none">
+            <path class="qw qred qbad" d="M220,249 V395 H390 V379"/>
+            <path class="qw qblk qbad" d="M330,379 V387 a8,8 0 0 1 0,16 V416"/>
+          </g>
+
+          <!-- socket, Fig. 2-40 layout, seen from above -->
+          <g fill="var(--ground)" stroke="var(--rule)" stroke-width="1.5">
+            <rect x="360" y="40" width="60" height="60"/><rect x="420" y="40" width="60" height="60"/>
+            <rect x="300" y="100" width="60" height="60"/><rect x="420" y="100" width="60" height="60"/>
+            <rect x="300" y="280" width="60" height="60"/><rect x="420" y="280" width="60" height="60"/>
+            <rect x="300" y="340" width="60" height="60"/><rect x="360" y="340" width="60" height="60"/>
+          </g>
+          <rect x="300" y="160" width="180" height="120" fill="none" stroke="var(--rule)" stroke-width="1.5" stroke-dasharray="5 4"/>
+          <text x="306" y="176" class="tiny">relay</text>
+
+          <!-- inside the relay: coil, diode, contact set 1 -->
+          <rect id="qcoilbody" x="336" y="190" width="68" height="62" rx="3" fill="var(--live-soft)" stroke="var(--ink)" stroke-width="2" opacity=".3"/>
+          <g stroke="var(--ink)" stroke-width="1.2" opacity=".7"><path d="M336,202 h68 M336,214 h68 M336,226 h68 M336,238 h68"/></g>
+          <text x="370" y="186" text-anchor="middle" class="tiny">coil</text>
+          <path class="part" d="M330,361 L350,345 V252 M390,252 V361" stroke-width="1.6"/>
+          <path class="part" d="M350,272 H362 M378,272 H390" stroke-width="1.6"/>
+          <path d="M378,264 V280 L362,272 Z" fill="var(--ink)"/><line x1="362" y1="263" x2="362" y2="281" class="part" stroke-width="2"/>
+          <text x="395" y="290" class="tiny">diode</text>
+
+          <path class="part" d="M425,180 V70 H441 M450,180 V139 M450,301 L437,262" stroke-width="1.6"/>
+          <circle cx="425" cy="180" r="3.5" fill="var(--ink)"/><circle cx="450" cy="180" r="3.5" fill="var(--ink)"/>
+          <g id="qblade" class="mover" style="transform-origin:437px 262px">
+            <line x1="437" y1="262" x2="437" y2="183" stroke="var(--ink)" stroke-width="4" stroke-linecap="round"/>
+            <g id="qbflow"></g>
+          </g>
+          <circle cx="437" cy="262" r="4" fill="var(--ink)"/>
+
+          <!-- screw terminals -->
+          <g id="qscrews"></g>
+
+          <!-- contact wiring: normal and swapped -->
+          <g id="qcontN">
+            <path class="qw qred" d="M520,24 V62 a8,8 0 0 1 0,16 V122 a8,8 0 0 1 0,16 V310 H459"/>
+            <path class="qw qred" d="M459,130 H572"/>
+          </g>
+          <g id="qcontS" style="display:none">
+            <path class="qw qred qbad" d="M520,24 V62 a8,8 0 0 1 0,16 V130 H459"/>
+            <path class="qw qred qbad" d="M459,310 H590 V148"/>
+          </g>
+          <path class="qw qred" d="M459,70 H572"/>
+          <path class="qw qblk" d="M608,70 H680 V416"/>
+          <path class="qw qblk" d="M608,130 H650 V416"/>
+
+          <!-- lamps -->
+          <circle id="qlt2" cx="590" cy="70" r="18" class="lamp"/>
+          <path d="M577,57 l26,26 M603,57 l-26,26" stroke="var(--ink)" stroke-width="1.4"/>
+          <text x="590" y="44" text-anchor="middle" class="lbl">LT2</text>
+          <text x="566" y="95" class="tiny">X1</text><text x="598" y="95" class="tiny">X2</text>
+          <circle id="qlt1" cx="590" cy="130" r="18" class="lamp"/>
+          <path d="M577,117 l26,26 M603,117 l-26,26" stroke="var(--ink)" stroke-width="1.4"/>
+          <text x="626" y="160" class="lbl">LT1</text>
+          <text x="560" y="116" class="tiny">X1</text><text x="602" y="116" class="tiny">X2</text>
+
+          <!-- current overlay -->
+          <g id="qflow"></g>
+
+          <!-- the drawing -->
+          <line x1="740" y1="10" x2="740" y2="430" stroke="var(--rule-soft)" stroke-width="1.5"/>
+          <text x="895" y="30" text-anchor="middle" class="lbl" id="qcap2">The drawing (Fig. 2-44)</text>
+          <line x1="780" y1="60" x2="780" y2="380" stroke="var(--ink)" stroke-width="3"/>
+          <line x1="1015" y1="60" x2="1015" y2="380" stroke="var(--ink)" stroke-width="3"/>
+          <text x="780" y="52" text-anchor="middle" class="tiny">+24 V</text>
+          <text x="1015" y="52" text-anchor="middle" class="tiny">0 V</text>
+
+          <path id="qr1a" class="wire" d="M780,120 H822"/><path id="qr1b" class="wire" d="M852,120 H938"/><path id="qr1c" class="wire" d="M966,120 H1015"/>
+          <g class="part"><line x1="822" y1="106" x2="822" y2="134"/><line x1="852" y1="106" x2="852" y2="134"/></g>
+          <line id="qr1x" x1="822" y1="120" x2="852" y2="120" stroke="var(--live)" stroke-width="3.5" opacity="0"/>
+          <text x="837" y="98" text-anchor="middle" class="lbl">PB1</text>
+          <text x="814" y="148" text-anchor="middle" class="tiny">3</text><text x="860" y="148" text-anchor="middle" class="tiny">4</text>
+          <path id="qrcoil" d="M938,120 a14,14 0 0 1 28,0 M938,120 a14,14 0 0 0 28,0" fill="none" stroke="var(--dead)" stroke-width="3"/>
+          <text x="952" y="96" text-anchor="middle" class="lbl">CR1</text>
+          <text x="930" y="148" text-anchor="middle" class="tiny">14</text><text x="974" y="148" text-anchor="middle" class="tiny">13</text>
+
+          <path id="qr2a" class="wire" d="M780,230 H822"/><path id="qr2b" class="wire" d="M852,230 H934"/><path id="qr2c" class="wire" d="M970,230 H1015"/>
+          <g class="part"><line x1="822" y1="216" x2="822" y2="244"/><line x1="852" y1="216" x2="852" y2="244"/></g>
+          <line id="qr2x" x1="822" y1="230" x2="852" y2="230" stroke="var(--live)" stroke-width="3.5" opacity="0"/>
+          <text x="837" y="208" text-anchor="middle" class="lbl">CR1</text>
+          <text x="814" y="258" text-anchor="middle" class="tiny">9</text><text x="860" y="258" text-anchor="middle" class="tiny">5</text>
+          <circle id="qrl1" cx="952" cy="230" r="18" class="lamp"/>
+          <path d="M939,217 l26,26 M965,217 l-26,26" stroke="var(--ink)" stroke-width="1.4"/>
+          <text x="952" y="202" text-anchor="middle" class="lbl">LT1</text>
+
+          <path id="qr3a" class="wire" d="M780,330 H822"/><path id="qr3b" class="wire" d="M852,330 H934"/><path id="qr3c" class="wire" d="M970,330 H1015"/>
+          <g class="part"><line x1="822" y1="316" x2="822" y2="344"/><line x1="852" y1="316" x2="852" y2="344"/><line x1="816" y1="348" x2="858" y2="312"/></g>
+          <line id="qr3x" x1="822" y1="330" x2="852" y2="330" stroke="var(--live)" stroke-width="3.5" opacity="0"/>
+          <text x="837" y="308" text-anchor="middle" class="lbl">CR1</text>
+          <text x="814" y="364" text-anchor="middle" class="tiny">9</text><text x="860" y="364" text-anchor="middle" class="tiny">1</text>
+          <circle id="qrl2" cx="952" cy="330" r="18" class="lamp"/>
+          <path d="M939,317 l26,26 M965,317 l-26,26" stroke="var(--ink)" stroke-width="1.4"/>
+          <text x="952" y="302" text-anchor="middle" class="lbl">LT2</text>
+          <text x="895" y="412" text-anchor="middle" class="anno" id="qcap3">Same circuit, same terminal numbers.</text>
+        </svg>
+      </div>
+      <div class="controls">
+        <button id="qb" aria-pressed="false">Press and hold PB1</button>
+      </div>
+      <div class="faults">
+        <button id="qf1" aria-pressed="false">Coil wired backwards (13 and 14 swapped)</button>
+        <button id="qf2" aria-pressed="false">Supply on 5, LT1 on 9</button>
+      </div>
+      <div class="readout">
+        <div><span>Coil 14 to 13</span><span class="val" id="qv1">0 V</span></div>
+        <div><span>9 to 1 (NC)</span><span class="val" id="qv2">closed</span></div>
+        <div><span>9 to 5 (NO)</span><span class="val" id="qv3">open</span></div>
+        <div><span>LT1</span><span class="val" id="qv4">off</span></div>
+        <div><span>LT2</span><span class="val" id="qv5">on</span></div>
+      </div>
+      <div class="verdict" id="qverdict"></div>
+      <p class="hint">This is the first circuit in Lab 2.1, wired the way the handout draws it, on the socket
+        you will actually use. Red wires are +24 V and black are 0 V, the bench rule. The moving dots are
+        conventional current, from + to 0 V. The dashed box is the relay body with its case drawn clear. Notice that the coil circuit and the two lamp circuits share
+        the supply and nothing else: the only thing linking them is the blade inside the relay. The second
+        contact set (12, 4 and 8) is not used in this exercise.</p>
+    </div>
+  </section>
+
+  <footer>
+    Built for EET 2410 Mechatronics I, University of Toledo. Pin numbers match the Omron MY2N-D2 relays
+    in the lab. Contact forms and terminology follow Chapter 2 of the Hybrid Text and the Control.com
+    textbook section on control relays.
+  </footer>
+</div>
+
+<script>
+(function(){
+  var $=function(id){return document.getElementById(id)};
+
+  // ---- 01
+  var on1=false;
+  function draw1(){
+    $('arm').style.transform = on1 ? 'rotate(6.2deg)' : 'rotate(-6.2deg)';
+    $('coilbody').setAttribute('opacity', on1?'1':'.35');
+    $('b1').setAttribute('aria-pressed', on1);
+    $('b1').textContent = on1 ? 'De-energize coil' : 'Energize coil';
+    $('r1a').textContent = on1?'24 V':'0 V';
+    $('r1a').classList.toggle('on', on1);
+    $('r1b').textContent = on1?'OL':'0.0 \u03A9';
+    $('r1b').classList.toggle('on', !on1);
+    $('r1c').textContent = on1?'0.0 \u03A9':'OL';
+    $('r1c').classList.toggle('on', on1);
+    $('s1note').textContent = on1
+      ? 'Coil energized. The core pulls the armature down against the spring and the leaf moves to 5.'
+      : 'Coil de-energized. The spring holds the armature up and the leaf rests on 1.';
+  }
+  $('b1').addEventListener('click',function(){on1=!on1;draw1()});
+  draw1();
+
+  // ---- 02
+  var pb=false;
+  function draw2(){
+    $('pbclose').setAttribute('opacity', pb?1:0);
+    ['w1b','w1c'].forEach(function(i){$(i).classList.toggle('hot',pb)});
+    $('coil2').setAttribute('stroke', pb?'var(--live)':'var(--dead)');
+    $('c2close').setAttribute('opacity', pb?1:0);
+    $('w2b').classList.toggle('hot',pb); $('w2c').classList.toggle('hot',pb);
+    $('lt1').classList.toggle('on',pb);
+    $('c3close').setAttribute('opacity', pb?0:1);
+    $('w3b').classList.toggle('hot',!pb); $('w3c').classList.toggle('hot',!pb);
+    $('lt2').classList.toggle('on',!pb);
+    $('b2').setAttribute('aria-pressed',pb);
+    $('b2').textContent = pb?'Release PB1':'Press and hold PB1';
+  }
+  $('b2').addEventListener('click',function(){pb=!pb;draw2()});
+  draw2();
+
+  // ---- 03
+  var st={coil:false,noSeal:false,stopNO:false,broken:false};
+  function evaluate(pressStart,pressStop){
+    var stopPasses = st.broken ? false : (st.stopNO ? false : !pressStop);
+    if(st.stopNO) stopPasses = st.broken ? false : pressStop;
+    var sealClosed = st.coil && !st.noSeal;
+    var pathThrough = stopPasses && (pressStart || sealClosed);
+    st.coil = pathThrough;
+    return {stopPasses:stopPasses, sealClosed:sealClosed};
+  }
+  function draw3(msg,kind){
+    var c=st.coil;
+    ['s1','s2','s3','s4','s5','s6'].forEach(function(i){$(i).classList.remove('hot')});
+    var stopOk = st.broken ? false : (st.stopNO ? false : true);
+    if(!st.broken) $('s1').classList.add('hot');
+    if(stopOk) $('s2').classList.add('hot');
+    if(c){ $('s3').classList.add('hot'); $('s4').classList.add('hot');
+           if(!st.noSeal){$('s5').classList.add('hot');$('s6').classList.add('hot');} }
+    $('coil3').setAttribute('stroke', c?'var(--live)':'var(--dead)');
+    $('sealbar').setAttribute('opacity', (c && !st.noSeal)?1:0);
+    $('sealgrp').setAttribute('opacity', st.noSeal?.18:1);
+    $('stopbar').setAttribute('opacity', st.stopNO?0:1);
+    $('stoptype').textContent = st.stopNO?'NO, wrong':'NC';
+    $('brk').setAttribute('opacity', st.broken?1:0);
+    if(msg){ var v=$('verdict'); v.textContent=msg; v.className='verdict'+(kind?' '+kind:''); }
+  }
+  function pulse(which){
+    var pressStart = which==='start', pressStop = which==='stop';
+    if(pressStart){ $('startbar').setAttribute('opacity',1); setTimeout(function(){$('startbar').setAttribute('opacity',0)},260); }
+    evaluate(pressStart,pressStop);
+    var held = st.coil;
+    // release the button
+    setTimeout(function(){
+      evaluate(false,false);
+      var msg,kind;
+      if(which==='start'){
+        if(st.coil){ msg='Held. You let go of Start and the coil stayed energized, because CR1-1 closed and took over as the path to the coil. That is the seal.'; kind='good'; }
+        else if(st.broken){ msg='Nothing happened. The wire to Stop is broken, so no current reaches the rest of the rung. On a panel this looks exactly like a dead circuit, which is the point of wiring Stop normally closed: the failure is obvious and it fails safe.'; kind='bad'; }
+        else if(st.stopNO){ msg='Nothing happened. With Stop wired normally open, the rung is broken until somebody presses Stop. The circuit only runs while you hold the button that is supposed to shut it off.'; kind='bad'; }
+        else if(st.noSeal){ msg='It ran while you held Start and dropped out the moment you let go. With no seal contact there is nothing to keep the coil energized. This is a jog circuit, and it is sometimes exactly what you want.'; kind='bad'; }
+        draw3(msg,kind);
+      } else {
+        msg='Stopped. Pressing Stop opens the rung, the coil drops out, and CR1-1 opens with it, so the seal cannot re-establish itself when you release Stop.';
+        draw3(msg,'good');
+      }
+    }, 300);
+    draw3();
+  }
+  $('bstart').addEventListener('click',function(){pulse('start')});
+  $('bstop').addEventListener('click',function(){pulse('stop')});
+  [['f1','noSeal','Seal contact removed. Press Start and watch what the circuit does when you release it.'],
+   ['f2','stopNO','Stop is now wired normally open, which is the classic wiring mistake. Press Start.'],
+   ['f3','broken','The wire feeding the Stop button is broken. Press Start.']].forEach(function(f){
+    $(f[0]).addEventListener('click',function(){
+      st[f[1]]=!st[f[1]]; st.coil=false;
+      this.setAttribute('aria-pressed', st[f[1]]);
+      draw3(st[f[1]] ? f[2] : 'Fault cleared. Press Start.', st[f[1]]?'bad':'');
+    });
+  });
+  draw3();
+})();
+</script>
+<script>
+(function(){
+  // ---- 04: the relay on the bench, with current flow
+  var $=function(id){return document.getElementById(id)};
+  var NS='http://www.w3.org/2000/svg';
+  var reduce=window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  // screw terminals in their Fig. 2-40 positions
+  [[4,390,70,0],[1,450,70,1],[8,330,130,0],[5,450,130,1],[12,330,310,0],[9,450,310,1],[14,330,370,1],[13,390,370,1]]
+  .forEach(function(t){
+    var g=document.createElementNS(NS,'g'); if(!t[3]) g.setAttribute('opacity','.4');
+    var c=document.createElementNS(NS,'circle');
+    c.setAttribute('cx',t[1]); c.setAttribute('cy',t[2]); c.setAttribute('r',9); c.setAttribute('class','fill');
+    var s=document.createElementNS(NS,'line');
+    s.setAttribute('x1',t[1]-5); s.setAttribute('y1',t[2]+5); s.setAttribute('x2',t[1]+5); s.setAttribute('y2',t[2]-5);
+    s.setAttribute('stroke','var(--ink)'); s.setAttribute('stroke-width','1.5');
+    var n=document.createElementNS(NS,'text');
+    n.setAttribute('x',t[1]-26); n.setAttribute('y',t[2]-12); n.setAttribute('class','lbl'); n.textContent=t[0];
+    g.appendChild(c); g.appendChild(s); g.appendChild(n); $('qscrews').appendChild(g);
+  });
+
+  // current paths, each drawn in the direction conventional current flows
+  var SUP=['M32,150 V24','M32,24 H108'], RET=['M390,416 H32','M32,416 V290'];
+  var P={
+    coil: SUP.concat(['M108,24 V264 H150 V249','M150,231 V212 H220 V231','M220,249 V370 H321',
+                      'M330,361 L350,345 V252','M350,252 V200 H390 V252','M390,252 V361','M390,379 V416']).concat(RET),
+    feed: SUP.concat(['M108,24 H520','M520,24 V62 a8,8 0 0 1 0,16 V122 a8,8 0 0 1 0,16 V310 H459','M450,301 L437,262','B:M437,262 V183']),
+    nc:   ['M425,180 V70 H441','M459,70 H572','M608,70 H680 V416','M680,416 H650','M650,416 H390'].concat(RET),
+    no:   ['M450,180 V139','M459,130 H572','M608,130 H650 V416','M650,416 H390'].concat(RET),
+    rev:  SUP.concat(['M108,24 V264 H150 V249','M150,231 V212 H220 V231','M220,249 V395 H390 V379',
+                      'M390,361 V272','M390,272 H350','M350,272 V345 L330,361','M330,379 V387 a8,8 0 0 1 0,16 V416',
+                      'M330,416 H32','M32,416 V290']),
+    swap: SUP.concat(['M108,24 H520','M520,24 V62 a8,8 0 0 1 0,16 V130 H459','M450,139 V180','B:M437,183 V262',
+                      'M437,262 L450,301','M459,310 H590 V148','M608,130 H650 V416','M650,416 H390']).concat(RET),
+    kick: ['M350,272 V200 H390 V272 H350']
+  };
+  function clear(){ $('qflow').innerHTML=''; $('qbflow').innerHTML=''; }
+  function flow(name,cls){
+    P[name].forEach(function(d){
+      var blade=d.indexOf('B:')===0; if(blade) d=d.slice(2);
+      var p=document.createElementNS(NS,'path');
+      p.setAttribute('d',d); p.setAttribute('class','qflow'+(cls?' '+cls:''));
+      (blade?$('qbflow'):$('qflow')).appendChild(p);
+    });
+  }
+
+  var st={pb:false,rev:false,swap:false,kick:false,hold:false};
+  var timers=[];
+  function stopTimers(){ timers.forEach(clearTimeout); timers=[]; st.kick=false; st.hold=false; }
+
+  function render(msg,kind){
+    var coilOn = st.pb && !st.rev;
+    var at5 = coilOn || st.hold;
+    clear();
+    if(st.pb && !st.rev) flow('coil');
+    if(st.pb && st.rev) flow('rev','bad');
+    if(st.kick) flow('kick','kick');
+    var lt1=false, lt2=false;
+    if(!st.swap){ flow('feed'); if(at5){ flow('no'); lt1=true; } else { flow('nc'); lt2=true; } }
+    else if(at5){ flow('swap'); lt1=true; }
+    $('qblade').style.transform = at5 ? 'rotate(8.7deg)' : 'rotate(-8.7deg)';
+    $('qcoilbody').setAttribute('opacity', coilOn?'1':(st.kick?'.65':'.3'));
+    $('qcap').style.transform = st.pb ? 'translateY(9px)' : 'none';
+    $('qlt1').classList.toggle('on',lt1); $('qlt2').classList.toggle('on',lt2);
+    $('qcoilN').style.display = st.rev?'none':''; $('qcoilR').style.display = st.rev?'':'none';
+    $('qcontN').style.display = st.swap?'none':''; $('qcontS').style.display = st.swap?'':'none';
+
+    // the drawing: what Fig. 2-44 says should happen
+    var pred = st.pb;
+    $('qr1a').classList.add('hot'); $('qr2a').classList.add('hot'); $('qr3a').classList.add('hot');
+    $('qr1x').setAttribute('opacity',pred?1:0);
+    ['qr1b','qr1c'].forEach(function(i){$(i).classList.toggle('hot',pred)});
+    $('qrcoil').setAttribute('stroke',pred?'var(--live)':'var(--dead)');
+    $('qr2x').setAttribute('opacity',pred?1:0);
+    ['qr2b','qr2c'].forEach(function(i){$(i).classList.toggle('hot',pred)});
+    $('qrl1').classList.toggle('on',pred);
+    $('qr3x').setAttribute('opacity',pred?0:1);
+    ['qr3b','qr3c'].forEach(function(i){$(i).classList.toggle('hot',!pred)});
+    $('qrl2').classList.toggle('on',!pred);
+    var faulted = st.rev||st.swap;
+    $('qcap2').textContent = faulted ? 'What the drawing says will happen' : 'The drawing (Fig. 2-44)';
+    $('qcap3').textContent = faulted ? 'The drawing has not changed. The wiring has.' : 'Same circuit, same terminal numbers.';
+
+    // readouts
+    var v1 = coilOn ? '24 V' : (st.pb&&st.rev ? 'about −0.8 V' : (st.kick ? 'about −0.8 V, clamped' : '0 V'));
+    $('qv1').textContent=v1; $('qv1').classList.toggle('on',coilOn||st.kick);
+    $('qv2').textContent=at5?'open':'closed'; $('qv3').textContent=at5?'closed':'open';
+    $('qv4').textContent=lt1?'on':'off'; $('qv4').classList.toggle('on',lt1);
+    $('qv5').textContent=lt2?'on':'off'; $('qv5').classList.toggle('on',lt2);
+    $('qb').setAttribute('aria-pressed',st.pb);
+    $('qb').textContent = st.pb?'Release PB1':'Press and hold PB1';
+    if(msg!==undefined){ var v=$('qverdict'); v.textContent=msg; v.className='verdict'+(kind?' '+kind:''); }
+  }
+
+  var M={
+    idle:'Press and hold PB1, then follow the dots. Right now the only current is in the LT2 circuit: +24 V into common 9, across the blade to 1, out to LT2 and back to 0 V. That is the normally closed contact doing its job with the coil off.',
+    on:'Coil energized. Current runs +24 V, through PB1 from 3 to 4, into 14, through the coil and out of 13 to 0 V. The blade leaves 1 and lands on 5, so the current through 9 now goes out of 5 to LT1, and LT2 goes dark. The coil circuit and the lamp circuits share the supply but not a single wire.',
+    kick:'Released. The coil\'s magnetic field collapses and keeps current moving the same way through the coil, out of the 13 end and back into the 14 end through the diode. That loop is what the diode is for: without it, the current has nowhere to go and the voltage across the coil spikes. Slowed way down here; on the bench it is over in milliseconds.',
+    off:'Back at rest. The spring returned the blade to 1, LT2 is lit again and LT1 is dark.',
+    revArm:'Coil wired backwards: the wire from PB1 now lands on 13 and 0 V on 14. Press PB1.',
+    revOn:'Nothing clicks. With + on 13, the diode inside the relay is forward biased, so it sits straight across the supply through the pushbutton. The coil sees under a volt and never pulls in. Depending on the supply, it drops into current limit or the diode fails. A diode that fails open leaves a relay that works but has lost its protection; one that fails shorted stays a dead short. That is why 14 is marked + and 13 is marked −.',
+    swapArm:'Supply moved: +24 V now lands on 5 and the wire to LT1 is on 9. LT2 is still on 1. Notice LT2 is already dark: at rest the blade joins 1 to 9, but 9 is no longer the supply side.',
+    swapOn:'LT1 lights, because a contact does not care which end the current comes in. LT2 never lights in either state: its contact joins 1 to 9, and 9 is now the lamp side of the circuit, not the supply. This is the handout\'s note: "Terminal 9 and 5 may be reversed but if that happens, terminal 9 may not be used in the third rung as shown."',
+    clear:'Fault cleared. Press and hold PB1.'
+  };
+
+  function press(){
+    stopTimers();
+    st.pb=!st.pb;
+    if(st.pb){
+      render(st.rev?M.revOn:(st.swap?M.swapOn:M.on), (st.rev||st.swap)?'bad':'good');
+    } else if(!st.rev){
+      st.kick=true; st.hold=true;
+      render(M.kick,'');
+      timers.push(setTimeout(function(){ st.hold=false; render(); }, 900));
+      timers.push(setTimeout(function(){ st.kick=false; render(st.swap?M.swapArm:M.off, st.swap?'bad':'good'); }, 1600));
+    } else {
+      render(M.revArm,'bad');
+    }
+  }
+  $('qb').addEventListener('click',press);
+  [['qf1','rev',M.revArm],['qf2','swap',M.swapArm]].forEach(function(f){
+    $(f[0]).addEventListener('click',function(){
+      stopTimers();
+      var on=!st[f[1]];
+      st.rev=false; st.swap=false; st.pb=false; st[f[1]]=on;
+      $('qf1').setAttribute('aria-pressed',st.rev); $('qf2').setAttribute('aria-pressed',st.swap);
+      render(on?f[2]:M.clear, on?'bad':'');
+    });
+  });
+  render(M.idle,'');
+})();
+</script>
+<script>
+/* Embed mode for the HTML deck (build_html_deck.py). In a slide frame named "embed:N" the page
+   shows station N by itself, scaled to fill the slide. Any other window name: nothing changes. */
+(function(){
+  var nm=window.name||""; if(nm.indexOf("embed")!==0) return;
+  var w=document.querySelector(".wrap"), st=document.querySelectorAll(".wrap > .station");
+  if(!w||!st.length) return;
+  var n=parseInt((nm.split(":")[1]||"").replace(/\D/g,""),10)||1; if(n>st.length) n=1;
+  var keep=st[n-1];
+  Array.prototype.forEach.call(w.children,function(c){ if(c!==keep) c.style.display="none"; });
+  var css=document.createElement("style");
+  css.textContent="html,body{height:100%;overflow:hidden;margin:0}"+
+    ".wrap{max-width:none;width:1000px;padding:12px 0 0;margin:0;position:absolute;left:50%;top:0;transform-origin:50% 0}"+
+    ".wrap > .station{margin:0}";
+  document.head.appendChild(css);
+  function fit(){
+    var h=(keep.offsetHeight||1)+30;
+    var s=Math.min(innerWidth/1010, innerHeight/h, 1.25);
+    w.style.transform="translateX(-50%) scale("+s+")";
+  }
+  fit(); addEventListener("resize",fit); setTimeout(fit,250);
+  if(window.ResizeObserver) new ResizeObserver(fit).observe(keep);
+  /* hand navigation keys to the deck so its arrow keys keep working after a click in here */
+  addEventListener("keydown",function(e){
+    var tg=e.target&&e.target.tagName;
+    var nav=["ArrowRight","ArrowLeft","PageDown","PageUp","Home","End","Escape","f","F","n","N","o","O"];
+    var ok=nav.indexOf(e.key)>=0 && tg!=="INPUT" && tg!=="SELECT";
+    if(e.key===" " && tg!=="BUTTON" && tg!=="INPUT" && tg!=="SELECT") ok=true;
+    if(ok){ e.preventDefault(); parent.postMessage({deckKey:e.key},"*"); }
+  });
+})();
+</script>
+</body>
+</html>

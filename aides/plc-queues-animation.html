@@ -1,0 +1,575 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Queues in a PLC</title>
+<style>
+/* Layout idea: one 16:9 cartoon stage. Six tanks and a mixer on top, the PLC's two queues (FIFO and ring buffer) below, a control bar under it. */
+:root{
+  --page:#dfe9ee;
+  --ink:#1c2a35;
+  --muted:#5f7280;
+  --accent:#0f9d9a;
+  color-scheme:light;
+}
+html,body{margin:0;padding:0;background:var(--page);color:var(--ink);
+  font-family:"Trebuchet MS","Segoe UI",system-ui,sans-serif}
+body{display:flex;flex-direction:column;align-items:center;gap:12px;padding:16px;box-sizing:border-box}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.stage{width:100%;max-width:1280px;border-radius:18px;overflow:hidden;box-shadow:0 6px 24px rgba(28,42,53,.18);background:#eaf4f8}
+svg{display:block;width:100%;height:auto}
+.bar{width:100%;max-width:1280px;display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px}
+.seg{display:flex;border-radius:10px;overflow:hidden;border:2px solid var(--ink)}
+button,select{font:inherit;color:var(--ink)}
+.seg button{border:0;background:#fff;padding:8px 14px;cursor:pointer;font-weight:700}
+.seg button[aria-pressed="true"]{background:var(--ink);color:#fff}
+.btn{border:2px solid var(--ink);background:#fff;border-radius:10px;padding:7px 14px;cursor:pointer;font-weight:700;min-width:92px}
+.btn:hover{background:#f3f8fa}
+select{border:2px solid var(--ink);background:#fff;border-radius:10px;padding:7px 8px}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.scrub{flex:1 1 220px;display:flex;align-items:center;gap:10px;min-width:220px}
+.scrub input{flex:1;accent-color:var(--accent)}
+.time{font-variant-numeric:tabular-nums;color:var(--muted);min-width:78px;text-align:right}
+.note{width:100%;max-width:1280px;font-size:14px;line-height:1.5;color:var(--muted);margin:0}
+body.capture{padding:0;gap:0;background:#eaf4f8}
+body.capture .stage{max-width:none;border-radius:0;box-shadow:none}
+body.capture .bar,body.capture .note{display:none}
+body.embed{padding:0;gap:0;height:100vh;justify-content:flex-start;overflow:hidden;background:#eaf4f8}
+body.embed .stage{max-width:none;width:min(100vw,calc((100vh - 54px)*16/9));border-radius:0;box-shadow:none}
+body.embed .bar{max-width:none;padding:7px 12px;box-sizing:border-box;gap:8px 12px}
+body.embed .note{display:none}
+@media (max-width:560px){ .btn{min-width:0} }
+</style>
+</head>
+<body>
+<h1 class="sr">Queues in a PLC: six tanks calling one mixer</h1>
+<div class="stage"><svg id="scene" viewBox="0 0 1280 720" role="img" aria-label="Cartoon of six tanks calling one mixer, with the PLC holding the waiting calls in a FIFO and in a ring buffer"></svg></div>
+
+<div class="bar" id="bar">
+  <div class="seg" role="group" aria-label="Scenario">
+    <button id="scA" type="button" aria-pressed="true">Calls in order</button>
+    <button id="scB" type="button" aria-pressed="false">Chatter, no guard</button>
+    <button id="scC" type="button" aria-pressed="false">Chatter, with guard</button>
+  </div>
+  <button class="btn" id="play" type="button">Play</button>
+  <button class="btn" id="restart" type="button">Restart</button>
+  <label for="spd" class="time" style="min-width:0">Speed</label>
+  <select id="spd"><option value="0.5">0.5x</option><option value="1" selected>1x</option><option value="1.5">1.5x</option><option value="2">2x</option></select>
+  <div class="scrub"><input id="scrub" type="range" min="0" max="25" step="0.05" value="0" aria-label="Position in the animation"><span class="time" id="clock">0.0 s</span></div>
+</div>
+<p class="note">The FIFO and the ring buffer get exactly the same calls, so you can compare them. FFL and FFU are Allen-Bradley ladder instructions. The ring buffer is an array and two indexes, which works on any controller, including a Siemens S7-1200. Mix and drain times are shortened so you can watch them, and the six tanks follow Lab 12.3. The ring buffer starts with Head and Tail at slot 5 so that the wrap-around shows up in the first run. This is a teaching model, not something captured from a controller.</p>
+
+<script>
+(function(){
+"use strict";
+var NS="http://www.w3.org/2000/svg";
+var svg=document.getElementById("scene");
+var C={ink:"#1c2a35",muted:"#5f7280",plc:"#3a6fe0",plcD:"#2b55b8",pipe:"#9db0bb",alarm:"#e2373f",good:"#2f9e44",amber:"#f2a50c"};
+var TC=[null,"#e8820c","#3a6fe0","#0f9d9a","#d6336c","#6f4bdb","#2f9e44"];
+var MONO='ui-monospace,Menlo,Consolas,"DejaVu Sans Mono",monospace';
+var FLY=0.7,MIX=2.6,DRAIN=1.6,PAUSE=0.3,GAP=0.4,DROP=0.9,RS=5;
+
+function el(tag,attrs,parent){var e=document.createElementNS(NS,tag);for(var k in attrs){if(attrs[k]!==undefined)e.setAttribute(k,attrs[k]);}if(parent)parent.appendChild(e);return e;}
+function txt(p,x,y,s,size,fill,o){o=o||{};var t=el("text",{x:x,y:y,"font-size":size,fill:fill,"font-weight":o.weight||"400","text-anchor":o.anchor||"start","font-family":o.font||""},p);t.textContent=s;return t;}
+function lerp(a,b,p){return a+(b-a)*p;}
+function clamp(v,a,b){return Math.max(a,Math.min(b,v));}
+function ease(p){p=clamp(p,0,1);return p*p*(3-2*p);}
+
+/* ------------------------------------------------------------ simulation (who is queued, when) */
+var CALLS={
+ A:{guard:true,calls:[[1.0,6],[3.0,2],[4.6,4],[9.0,1]]},
+ B:{guard:false,calls:[[1.0,6],[3.0,2],[4.2,4],[5.4,4]]},
+ C:{guard:true,calls:[[1.0,6],[3.0,2],[4.2,4],[5.4,4]]}
+};
+function simulate(sc){
+  var calls=sc.calls.slice().sort(function(a,b){return a[0]-b[0];});
+  var q=[],bit=[0,0,0,0,0,0,0],out={pushes:[],pops:[],batches:[],releases:[],calls:calls};
+  var i=0,mix=null,idle=0;
+  for(var n=0;n<300;n++){
+    var callT=i<calls.length?calls[i][0]:Infinity;
+    var doneT=mix?mix.done:Infinity;
+    var ffuT=(!mix&&q.length)?Math.max(idle+GAP,q[0].land+PAUSE):Infinity;
+    var nx=Math.min(callT,doneT,ffuT);
+    if(nx===Infinity)break;
+    if(nx===doneT){bit[mix.tank]=0;out.releases.push({t:nx,tank:mix.tank});mix=null;idle=nx;}
+    else if(nx===callT){var tank=calls[i][1];i++;
+      if(sc.guard&&bit[tank]){out.pushes.push({t:nx,tank:tank,ok:false});}
+      else{q.push({tank:tank,land:nx+FLY});bit[tank]=1;out.pushes.push({t:nx,tank:tank,ok:true});}}
+    else{var f=q.shift();out.pops.push({t:nx,tank:f.tank,left:q.length});
+      var m0=nx+FLY,d0=m0+MIX,dn=d0+DRAIN;out.batches.push({tank:f.tank,ffu:nx,mix0:m0,drain0:d0,done:dn});mix={tank:f.tank,done:dn};}
+  }
+  out.dur=out.batches[out.batches.length-1].done+1.8;
+  /* tank level segments */
+  var segs=[0,1,2,3,4,5,6].map(function(){return [];}),cur=[0,.9,.9,.9,.9,.9,.9],low=[0,0,0,0,0,0,0];
+  var chron=[];
+  calls.forEach(function(c){chron.push({t:c[0],k:"call",tank:c[1]});});
+  out.batches.forEach(function(b){chron.push({t:b.drain0,k:"drain",b:b});});
+  chron.sort(function(a,b){return a.t-b.t;});
+  out.flicker=[];out.overflow=[];
+  chron.forEach(function(e){
+    if(e.k==="call"){
+      if(!low[e.tank]){segs[e.tank].push({t0:e.t-DROP,t1:e.t,from:cur[e.tank],to:.15,tag:"drop"});cur[e.tank]=.15;low[e.tank]=1;}
+      else out.flicker.push({t:e.t,tank:e.tank});
+    }else{
+      var tk=e.b.tank,over=cur[tk]>=.85,to=over?1.0:.9;
+      segs[tk].push({t0:e.b.drain0,t1:e.b.done,from:cur[tk],to:to,tag:over?"over":"rise"});
+      if(over)out.overflow.push({tank:tk,t0:e.b.drain0,t1:e.b.done});
+      cur[tk]=over?.9:to;low[tk]=0;
+    }
+  });
+  out.segs=segs;
+  return out;
+}
+var SIM={A:simulate(CALLS.A),B:simulate(CALLS.B),C:simulate(CALLS.C)};
+
+/* ------------------------------------------------------------ captions */
+var CAPS={
+ A:[[0,"Six tanks, one mixer. The mixer makes one batch at a time, so the order of the calls sets the order of the batches."],
+    [1.0,"Tank 6 calls. FFL loads its number into the FIFO at .POS, and the ring buffer writes it at Head."],
+    [2.0,"The mixer is idle, so FFU takes tank 6 off the front. The FIFO is empty again and batch 6 starts."],
+    [3.0,"Tank 2 calls while the mixer is busy, so it waits in the queue."],
+    [4.6,"Tank 4 calls and waits behind it: 2, 4. Head wraps from slot 7 around to slot 0."],
+    [6.9,"Batch 6 is done, and tank 6 is released."],
+    [7.3,"FFU unloads 2, and every other value shifts down one place. The ring buffer only moves Tail."],
+    [9.0,"Tank 1 calls and goes to the back: 4, 1."],
+    [12.6,"Batch 2 is done. FFU unloads 4, and 1 shifts to the front."],
+    [17.9,"The last batch is for tank 1. The order served was 6, 2, 4, 1, which is the order of the calls."],
+    [23.6,"The FIFO moved values on every unload and the ring buffer moved none. With 200 values waiting, one FFU would move up to 199."]],
+ B:[[0,"Same mixer, same tanks. This time tank 4's level switch chatters while it waits, and nothing checks for a repeat call."],
+    [1.0,"Tank 6 calls and its batch starts."],
+    [3.0,"Tank 2 calls and waits."],
+    [4.2,"Tank 4 calls once. The queue holds 2, 4."],
+    [5.4,"The switch bounces and tank 4 calls again. FFL does not refuse, so the queue holds 2, 4, 4."],
+    [7.3,"Batch 2 starts. Two entries for tank 4 are still waiting."],
+    [12.6,"Tank 4 gets its batch. The tank fills, which is what it asked for."],
+    [17.9,"Now the second entry is served. Tank 4 is already full."],
+    [21.2,"The second batch has nowhere to go, and tank 4 overflows."],
+    [23.6,"FFL does not enforce the rule that no tank may call twice. A queued bit for each tank does. Try the next scenario."]],
+ C:[[0,"Same chatter, now with a queued bit for each tank. It is set when the tank loads and cleared when its batch is done."],
+    [1.0,"Tank 6 calls and its batch starts. Queued_6 is set."],
+    [3.0,"Tank 2 calls and waits."],
+    [4.2,"Tank 4 calls once. Queued_4 is set, and the queue holds 2, 4."],
+    [5.4,"The switch bounces and tank 4 calls again. The call rung has XIO Queued_4 in it, so the rung is false and FFL never runs."],
+    [7.3,"Batch 2 starts. Only one entry for tank 4 is waiting."],
+    [12.6,"Tank 4 gets one batch."],
+    [17.5,"Queued_4 clears when the batch is done, so tank 4 can call again if it needs to."]]
+};
+
+/* ------------------------------------------------------------ static scene */
+var defs=el("defs",{},svg);
+var grad=el("linearGradient",{id:"sky",x1:0,y1:0,x2:0,y2:1},defs);
+el("stop",{offset:"0%","stop-color":"#f3f9fb"},grad);el("stop",{offset:"100%","stop-color":"#dcebf1"},grad);
+el("rect",{x:0,y:0,width:1280,height:720,fill:"url(#sky)"},svg);
+txt(svg,24,36,"Queues in a PLC: six tanks calling one mixer",25,C.ink,{weight:"800"});
+var capG=el("g",{},svg);
+var capL1=txt(capG,24,66,"",18,C.ink,{weight:"600"});
+var capL2=txt(capG,24,90,"",18,C.ink,{weight:"600"});
+
+/* pipe */
+function tankX(n){return 34+92*(n-1);}
+function tankC(n){return tankX(n)+39;}
+el("rect",{x:30,y:294,width:1036,height:12,rx:6,fill:C.pipe},svg);
+el("rect",{x:1056,y:288,width:12,height:18,fill:C.pipe},svg);
+for(var n=1;n<=6;n++) el("rect",{x:tankC(n)-5,y:256,width:10,height:44,fill:C.pipe},svg);
+var streams=[];
+for(n=1;n<=6;n++){
+  var d="M1062 290 L1062 300 L"+tankC(n)+" 300 L"+tankC(n)+" 256";
+  streams[n]=el("path",{d:d,fill:"none",stroke:TC[n],"stroke-width":7,"stroke-dasharray":"14 12","stroke-linecap":"round",opacity:0},svg);
+}
+
+/* tanks */
+var tank=[];
+function makeFace(parent,cx,cy,k,fill){
+  var f={cx:cx,cy:cy};
+  f.g=el("g",{transform:"translate("+cx+","+cy+") scale("+k+") translate("+(-cx)+","+(-cy)+")"},parent);
+  f.eL=el("ellipse",{cx:cx-30,cy:cy,rx:16,ry:18,fill:"#fff"},f.g);
+  f.eR=el("ellipse",{cx:cx+30,cy:cy,rx:16,ry:18,fill:"#fff"},f.g);
+  f.pL=el("circle",{cx:cx-28,cy:cy+2,r:7,fill:C.ink},f.g);
+  f.pR=el("circle",{cx:cx+32,cy:cy+2,r:7,fill:C.ink},f.g);
+  f.bL=el("line",{x1:0,y1:0,x2:0,y2:0,stroke:C.ink,"stroke-width":5,"stroke-linecap":"round"},f.g);
+  f.bR=el("line",{x1:0,y1:0,x2:0,y2:0,stroke:C.ink,"stroke-width":5,"stroke-linecap":"round"},f.g);
+  f.m=el("path",{d:"",fill:"none",stroke:C.ink,"stroke-width":5,"stroke-linecap":"round"},f.g);
+  f.o=el("ellipse",{cx:cx,cy:cy+48,rx:12,ry:16,fill:C.ink,opacity:0},f.g);
+  f.cL=el("circle",{cx:cx-52,cy:cy+32,r:8,fill:"#ff9aa8",opacity:.45},f.g);
+  f.cR=el("circle",{cx:cx+52,cy:cy+32,r:8,fill:"#ff9aa8",opacity:.45},f.g);
+  f.z=el("text",{x:cx+54,y:cy-30,"font-size":26,"font-weight":800,fill:"#fff",opacity:0},f.g);f.z.textContent="z z";
+  return f;
+}
+function setFace(f,mood,t,seed){
+  var cx=f.cx,cy=f.cy,blink=((t+(seed||0))%3.4)>3.28;
+  var sleepy=mood==="sleepy";
+  var ry=(blink||sleepy)?2:(mood==="alarm"?22:18);
+  f.eL.setAttribute("ry",ry);f.eR.setAttribute("ry",ry);
+  f.pL.setAttribute("opacity",(blink||sleepy)?0:1);f.pR.setAttribute("opacity",(blink||sleepy)?0:1);
+  f.pL.setAttribute("r",mood==="alarm"?4:7);f.pR.setAttribute("r",mood==="alarm"?4:7);
+  f.pL.setAttribute("cy",cy+(mood==="think"?-5:2));f.pR.setAttribute("cy",cy+(mood==="think"?-5:2));
+  var d="",o=0,b;
+  if(mood==="happy"){d="M"+(cx-24)+" "+(cy+36)+" Q"+cx+" "+(cy+62)+" "+(cx+24)+" "+(cy+36);b=[-46,-30,-16,-32,16,-32,46,-30];}
+  else if(mood==="determined"){d="M"+(cx-20)+" "+(cy+40)+" Q"+cx+" "+(cy+54)+" "+(cx+20)+" "+(cy+40);b=[-46,-34,-14,-26,14,-26,46,-34];}
+  else if(mood==="sleepy"){d="M"+(cx-12)+" "+(cy+42)+" L"+(cx+12)+" "+(cy+42);b=[-46,-24,-16,-24,16,-24,46,-24];}
+  else if(mood==="think"){d="M"+(cx-14)+" "+(cy+44)+" L"+(cx+14)+" "+(cy+42);b=[-46,-32,-16,-40,16,-30,46,-30];}
+  else if(mood==="alarm"){o=1;b=[-46,-40,-16,-30,16,-30,46,-40];}
+  else{d="M"+(cx-22)+" "+(cy+48)+" Q"+(cx-11)+" "+(cy+36)+" "+cx+" "+(cy+48)+" T"+(cx+22)+" "+(cy+48);b=[-46,-24,-16,-36,16,-36,46,-24];}
+  f.m.setAttribute("d",d);f.o.setAttribute("opacity",o);
+  f.bL.setAttribute("x1",cx+b[0]);f.bL.setAttribute("y1",cy+b[1]);f.bL.setAttribute("x2",cx+b[2]);f.bL.setAttribute("y2",cy+b[3]);
+  f.bR.setAttribute("x1",cx+b[4]);f.bR.setAttribute("y1",cy+b[5]);f.bR.setAttribute("x2",cx+b[6]);f.bR.setAttribute("y2",cy+b[7]);
+  f.z.setAttribute("opacity",sleepy?(0.5+0.5*Math.sin(t*3)):0);
+}
+for(n=1;n<=6;n++){
+  var T={n:n},x=tankX(n),cx=tankC(n);
+  var cp=el("clipPath",{id:"tk"+n},defs);el("rect",{x:x,y:132,width:78,height:126,rx:12},cp);
+  el("rect",{x:x,y:132,width:78,height:126,rx:12,fill:"#e9f2f6"},svg);
+  T.liq=el("rect",{x:x,y:0,width:78,height:0,fill:TC[n],opacity:.8,"clip-path":"url(#tk"+n+")"},svg);
+  T.surf=el("rect",{x:x,y:0,width:78,height:5,fill:"#fff",opacity:.35,"clip-path":"url(#tk"+n+")"},svg);
+  el("rect",{x:x,y:132,width:78,height:126,rx:12,fill:"none",stroke:C.ink,"stroke-width":3},svg);
+  el("circle",{cx:cx,cy:116,r:15,fill:TC[n],stroke:C.ink,"stroke-width":2.5},svg);
+  txt(svg,cx,122,String(n),17,"#fff",{weight:"800",anchor:"middle"});
+  T.face=makeFace(svg,cx,182,0.45);
+  T.lamp=el("circle",{cx:x+10,cy:244,r:7,fill:"#51606b",stroke:C.ink,"stroke-width":2},svg);
+  T.q=el("rect",{x:cx-28,y:262,width:56,height:19,rx:7,fill:"#e4ebef",stroke:C.ink,"stroke-width":2},svg);
+  T.qt=txt(svg,cx,276,"Queued",11.5,C.muted,{weight:"800",anchor:"middle"});
+  T.spill=el("g",{opacity:0},svg);
+  el("ellipse",{cx:cx,cy:292,rx:40,ry:7,fill:TC[n],opacity:.75},T.spill);
+  el("ellipse",{cx:cx,cy:131,rx:42,ry:9,fill:TC[n],stroke:C.ink,"stroke-width":2.5},T.spill);
+  T.drips=[el("rect",{x:x-6,y:150,width:6,height:30,rx:3,fill:TC[n]},T.spill),el("rect",{x:x+78,y:150,width:6,height:30,rx:3,fill:TC[n]},T.spill)];
+  tank[n]=T;
+}
+txt(svg,34,326,"Level switch lamp: on when the tank is low",12.5,C.muted,{weight:"700"});
+
+/* mixer */
+var mixG=el("g",{},svg);
+el("rect",{x:1030,y:150,width:210,height:140,rx:22,fill:"#6c7f8c"},mixG);
+el("rect",{x:1030,y:262,width:210,height:28,rx:14,fill:"#566876"},mixG);
+txt(mixG,1135,282,"MIXER",12.5,"#d8e4ea",{weight:"800",anchor:"middle"});
+var mixFace=makeFace(mixG,1100,208,0.86);
+var pc=el("clipPath",{id:"port"},defs);el("circle",{cx:1200,cy:214,r:24},pc);
+el("circle",{cx:1200,cy:214,r:28,fill:"#3d4b55"},mixG);
+var portLiq=el("rect",{x:1176,y:190,width:48,height:48,fill:"#fff","clip-path":"url(#port)",opacity:0},mixG);
+var paddle=el("g",{"clip-path":"url(#port)"},mixG);
+var padRect=el("rect",{x:-4,y:-22,width:8,height:44,rx:3,fill:"#2b3943"},paddle);
+var padRect2=el("rect",{x:-4,y:-22,width:8,height:44,rx:3,fill:"#2b3943"},paddle);
+el("circle",{cx:1200,cy:214,r:26,fill:"none",stroke:"#cfdbe2","stroke-width":4},mixG);
+var intake=el("g",{},mixG);
+el("polygon",{points:"1022,232 1034,226 1034,262 1022,256",fill:"#3d4b55"},intake);
+var mixStatus=txt(mixG,1135,176,"idle",14.5,"#eef4f7",{weight:"800",anchor:"middle"});
+
+/* mini PLC */
+var plcG=el("g",{},svg);
+el("rect",{x:690,y:146,width:104,height:144,rx:10,fill:"#9aa8b2"},plcG);
+el("rect",{x:694,y:150,width:96,height:136,rx:7,fill:C.plc},plcG);
+el("rect",{x:694,y:150,width:96,height:30,rx:7,fill:C.plcD},plcG);
+txt(plcG,704,171,"PLC",15,"#e6eeff",{weight:"800"});
+el("circle",{cx:752,cy:164,r:4.5,fill:"#6ee59a"},plcG);el("circle",{cx:765,cy:164,r:4.5,fill:"#7a2b2f"},plcG);el("circle",{cx:778,cy:164,r:4.5,fill:"#ffd34d"},plcG);
+var plcFace=makeFace(plcG,742,224,0.58);
+txt(svg,742,322,"CPU holds both queues",12.5,C.muted,{weight:"700",anchor:"middle"});
+
+/* bubble */
+var bub=el("g",{opacity:0},svg);
+var bubR=el("rect",{x:0,y:100,width:10,height:34,rx:14,fill:"#fff",stroke:C.ink,"stroke-width":3},bub);
+var bubT=el("path",{d:"",fill:"#fff",stroke:C.ink,"stroke-width":3,"stroke-linejoin":"round"},bub);
+var bubC=el("rect",{x:0,y:130,width:16,height:6,fill:"#fff"},bub);
+var bubX=txt(bub,742,123,"",15.5,C.ink,{weight:"700",anchor:"middle",font:MONO});
+function showBubble(s,op){
+  var w=s.length*9.2+30,x=clamp(742-w/2,300,1000-w);
+  bubX.textContent=s;bubX.setAttribute("x",x+w/2);
+  bubR.setAttribute("x",x);bubR.setAttribute("width",w);
+  bubT.setAttribute("d","M733 134 L742 146 L751 134");bubC.setAttribute("x",734);
+  bub.setAttribute("opacity",op);
+}
+
+/* panels */
+var INSIDE=el("rect",{x:16,y:330,width:1248,height:376,rx:18,fill:"none",stroke:"#8aa0ad","stroke-width":2.5,"stroke-dasharray":"10 8"},svg);
+var tabBg=el("rect",{x:1060,y:318,width:176,height:24,rx:12,fill:"#8aa0ad"},svg);
+txt(svg,1148,335,"INSIDE THE PLC",13,"#fff",{weight:"800",anchor:"middle"});
+function panel(x,col,title){
+  el("rect",{x:x,y:348,width:606,height:348,rx:14,fill:"#fff",stroke:col,"stroke-width":4},svg);
+  txt(svg,x+16,376,title,19,col,{weight:"800"});
+}
+panel(24,"#e8820c","FIFO: FFL loads, FFU unloads and shifts");
+panel(650,"#0f9d9a","Ring buffer: Head, Tail and Count");
+
+/* FIFO slots */
+function slotX(i){return 78+82*i+37;}
+var SLOTY=432;
+var fifoSlots=[];
+txt(svg,78,389,"front",12.5,C.muted,{weight:"800"});
+for(var i=0;i<6;i++){
+  el("rect",{x:slotX(i)-37,y:SLOTY-37,width:74,height:74,rx:12,fill:"#f4f8fa",stroke:"#aebcc5","stroke-width":2.5,"stroke-dasharray":"7 6"},svg);
+  txt(svg,slotX(i),SLOTY+56,String(i),13,C.muted,{weight:"700",anchor:"middle"});
+}
+var posArrow=el("polygon",{points:"0,0 -9,14 9,14",fill:"#e8820c"},svg);
+var posTxt=txt(svg,0,520,"",15,"#c26a08",{weight:"800",anchor:"middle",font:MONO});
+function pill(x,y,w,label,col){
+  var g=el("g",{},svg);
+  var r=el("rect",{x:x,y:y,width:w,height:24,rx:12,fill:"#eaf0f3",stroke:"#aebcc5","stroke-width":2},g);
+  var t=txt(g,x+w/2,y+17,label,13.5,C.muted,{weight:"800",anchor:"middle",font:MONO});
+  return {r:r,t:t,col:col};
+}
+var pLen=pill(78,548,74,".LEN 6","#6b7c88"),pEm=pill(162,548,60,".EM","#2f9e44"),pDn=pill(232,548,60,".DN","#d98a00");
+var fifoMoved=txt(svg,610,572,"",17,C.ink,{weight:"800",anchor:"end"});
+/* code strip, FIFO */
+var fCodeBg1=el("rect",{x:60,y:588,width:560,height:30,rx:6,fill:"#fff2c9",opacity:0},svg);
+var fCodeBg2=el("rect",{x:60,y:622,width:560,height:30,rx:6,fill:"#fff2c9",opacity:0},svg);
+txt(svg,72,609,"FFL(Tank, Ref_Queue, Q_Ctl)     loads the value at .POS",14.5,C.ink,{font:MONO,weight:"700"});
+txt(svg,72,643,"FFU(Ref_Queue, Cur_Tank, Q_Ctl)  takes index 0, shifts the rest",14.5,C.ink,{font:MONO,weight:"700"});
+txt(svg,72,682,"Q_Count counts the waiting tanks so nothing depends on .POS.",13,C.muted,{weight:"700"});
+
+/* ring */
+var RCX=1090,RCY=482,RR=68,SR=22;
+function ang(u){return (-90+45*u)*Math.PI/180;}
+var ringSlots=[];
+for(i=0;i<8;i++){
+  var a=ang(i),sx=RCX+RR*Math.cos(a),sy=RCY+RR*Math.sin(a);
+  var g=el("g",{},svg);
+  var c=el("circle",{cx:sx,cy:sy,r:SR,fill:"#f4f8fa",stroke:"#aebcc5","stroke-width":2.5,"stroke-dasharray":"6 5"},g);
+  var num=txt(g,sx,sy+6,"",18,"#fff",{weight:"800",anchor:"middle"});
+  var idx=txt(g,sx,sy-9,String(i),9.5,C.muted,{weight:"700",anchor:"middle"});
+  ringSlots.push({g:g,c:c,num:num,idx:idx,sx:sx,sy:sy});
+}
+var headG=el("g",{},svg),tailG=el("g",{},svg);
+el("polygon",{points:"0,0 14,-8 14,8",fill:"#2f9e44"},headG);
+el("polygon",{points:"0,0 -14,-8 -14,8",fill:"#3a6fe0"},tailG);
+var headB=el("circle",{r:11,fill:"#2f9e44",stroke:"#fff","stroke-width":2},svg),tailB=el("circle",{r:11,fill:"#3a6fe0",stroke:"#fff","stroke-width":2},svg);
+var headL=txt(svg,0,0,"H",14,"#fff",{weight:"800",anchor:"middle"}),tailL=txt(svg,0,0,"T",14,"#fff",{weight:"800",anchor:"middle"});
+var rHead=txt(svg,668,412,"",21,"#2f9e44",{weight:"800",font:MONO}),rTail=txt(svg,668,444,"",21,"#3a6fe0",{weight:"800",font:MONO}),rCount=txt(svg,668,476,"",21,C.ink,{weight:"800",font:MONO});
+var rNote=txt(svg,668,506,"",13.5,C.muted,{weight:"700"});
+var ringMoved=txt(svg,668,544,"values moved: 0",17,C.ink,{weight:"800"});
+txt(svg,668,570,"H, Head: where the next value goes in",13,"#2f9e44",{weight:"800"});
+txt(svg,668,588,"T, Tail: where the oldest value comes out",13,"#3a6fe0",{weight:"800"});
+var rCodeBg1=el("rect",{x:658,y:614,width:292,height:76,rx:6,fill:"#d8f1ef",opacity:0},svg);
+var rCodeBg2=el("rect",{x:958,y:614,width:292,height:76,rx:6,fill:"#d8f1ef",opacity:0},svg);
+txt(svg,668,629,"push",12.5,C.muted,{weight:"800"});txt(svg,968,629,"pop",12.5,C.muted,{weight:"800"});
+["Buf[Head] := Value;","Head := (Head + 1) MOD 8;","Count := Count + 1;"].forEach(function(s,k){txt(svg,668,646+k*18,s,14,C.ink,{font:MONO,weight:"700"});});
+["Oldest := Buf[Tail];","Tail := (Tail + 1) MOD 8;","Count := Count - 1;"].forEach(function(s,k){txt(svg,968,646+k*18,s,14,C.ink,{font:MONO,weight:"700"});});
+
+/* tokens (drawn last so they fly over everything) */
+var tokG=el("g",{},svg);
+var tokPool=[];
+function getTok(k){
+  if(!tokPool[k]){var g=el("g",{},tokG);var c=el("circle",{cx:0,cy:0,r:29,stroke:C.ink,"stroke-width":3},g);var t=txt(g,0,8,"",23,"#fff",{weight:"800",anchor:"middle"});tokPool[k]={g:g,c:c,t:t};}
+  return tokPool[k];
+}
+function putTok(k,tank,x,y,s,op){
+  var T=getTok(k);T.c.setAttribute("fill",TC[tank]);T.t.textContent=tank;
+  T.g.setAttribute("transform","translate("+x+","+y+") scale("+s+")");T.g.setAttribute("opacity",op);
+}
+var xMark=el("g",{opacity:0},tokG);
+el("circle",{cx:0,cy:0,r:20,fill:C.alarm,stroke:"#fff","stroke-width":3},xMark);
+el("path",{d:"M-9 -9 L9 9 M9 -9 L-9 9",stroke:"#fff","stroke-width":5,"stroke-linecap":"round"},xMark);
+
+/* ------------------------------------------------------------ state at time t */
+var cur="A",S=SIM.A;
+function replay(t){
+  var st={fifo:[],exit:[],moved:0,ring:[],headU:RS,tailU:RS,count:0,headT:-9,tailT:-9,op:null};
+  for(var i=0;i<8;i++)st.ring.push(null);
+  var ev=[];
+  S.pushes.forEach(function(p){ev.push({t:p.t,k:"push",p:p});});
+  S.pops.forEach(function(p){ev.push({t:p.t,k:"pop",p:p});});
+  ev.sort(function(a,b){return a.t-b.t||(a.k==="push"?-1:1);});
+  for(var j=0;j<ev.length;j++){
+    var e=ev[j];if(e.t>t)break;
+    if(e.k==="push"){
+      if(e.p.ok){
+        st.fifo.push({tank:e.p.tank,slot:st.fifo.length,prev:st.fifo.length,moveT:-9,entT:e.t});
+        st.ring[st.headU%8]={val:e.p.tank,stale:false,t:e.t};
+        st.headU++;st.headT=e.t;st.count++;
+        st.op={k:"push",t:e.t,tank:e.p.tank};
+      }else st.op={k:"blocked",t:e.t,tank:e.p.tank};
+    }else{
+      var f=st.fifo.shift();
+      st.fifo.forEach(function(k){k.prev=k.slot;k.slot--;k.moveT=e.t;});
+      st.moved+=st.fifo.length;
+      st.exit.push({tank:e.p.tank,t:e.t});
+      var r=st.ring[st.tailU%8];if(r){r.stale=true;r.staleT=e.t;}
+      st.tailU++;st.tailT=e.t;st.count--;
+      st.op={k:"pop",t:e.t,tank:e.p.tank};
+    }
+  }
+  return st;
+}
+function levelAt(n,t){
+  var v=.9,sg=S.segs[n];
+  for(var i=0;i<sg.length;i++){
+    var s=sg[i];if(t<s.t0)break;
+    v=t>=s.t1?s.to:lerp(s.from,s.to,(t-s.t0)/(s.t1-s.t0));
+  }
+  return v;
+}
+function lowAt(n,t){
+  var sg=S.segs[n],on=false;
+  for(var i=0;i<sg.length;i++){
+    var s=sg[i];
+    if(s.tag==="drop"&&t>=s.t1)on=true;
+    if((s.tag==="rise"||s.tag==="over")&&t>=s.t0&&levelAt(n,t)>=.32)on=false;
+  }
+  return on;
+}
+function queuedAt(n,t){
+  var c=0;S.pushes.forEach(function(p){if(p.ok&&p.tank===n&&p.t<=t)c++;});
+  S.releases.forEach(function(r){if(r.tank===n&&r.t<=t)c--;});
+  return c>0;
+}
+
+/* ------------------------------------------------------------ render */
+function wrap(s,n){if(s.length<=n)return[s,""];var cut=s.lastIndexOf(" ",n);if(cut<0)cut=n;return[s.slice(0,cut),s.slice(cut+1)];}
+function bez(p0,p1,p2,u){var a=(1-u)*(1-u),b=2*(1-u)*u,c=u*u;return[a*p0[0]+b*p1[0]+c*p2[0],a*p0[1]+b*p1[1]+c*p2[1]];}
+function render(t){
+  t=clamp(t,0,S.dur);
+  var caps=CAPS[cur],ck=caps[0];caps.forEach(function(c){if(c[0]<=t)ck=c;});
+  var parts=wrap(ck[1],112);capL1.textContent=parts[0];capL2.textContent=parts[1];
+  capG.setAttribute("opacity",clamp((t-ck[0])/0.3,0.15,1));
+  var st=replay(t);
+  /* tanks */
+  for(var n=1;n<=6;n++){
+    var T=tank[n],lv=levelAt(n,t),h=lv*126,top=258-h;
+    T.liq.setAttribute("y",top);T.liq.setAttribute("height",h);T.surf.setAttribute("y",top);
+    var lamp=lowAt(n,t);
+    S.flicker.forEach(function(f){if(f.tank===n&&t>=f.t-0.4&&t<f.t-0.15)lamp=false;});
+    T.lamp.setAttribute("fill",lamp?C.alarm:"#51606b");
+    var q=queuedAt(n,t);
+    T.q.setAttribute("fill",q?C.amber:"#e4ebef");T.qt.setAttribute("fill",q?C.ink:C.muted);
+    var ov=null;S.overflow.forEach(function(o){if(o.tank===n&&t>=o.t0)ov=o;});
+    var mood=ov?"alarm":(lamp||(lv<.32)?"worry":"happy");
+    setFace(T.face,mood,t,n*0.7);
+    if(ov){T.spill.setAttribute("opacity",1);var pr=clamp((t-ov.t0)/(ov.t1-ov.t0),0,1);T.drips.forEach(function(d,k){var y=150+((t*80+k*30)%80);d.setAttribute("y",t<=ov.t1?y:150);d.setAttribute("opacity",t<=ov.t1?1:0);});}
+    else T.spill.setAttribute("opacity",0);
+  }
+  /* mixer */
+  var ms="idle",mt=0,mp=0;
+  S.batches.forEach(function(b){if(t>=b.mix0&&t<b.done){mt=b.tank;if(t<b.drain0){ms="mix";mp=(t-b.mix0)/MIX;}else{ms="drain";mp=(t-b.drain0)/DRAIN;}}});
+  var incoming=false;S.batches.forEach(function(b){if(t>=b.ffu&&t<b.mix0)incoming=true;});
+  var inT=0;S.batches.forEach(function(b){if(t>=b.ffu&&t<b.mix0)inT=b.tank;});
+  mixStatus.textContent=ms==="idle"?(inT?"loading tank "+inT:"idle"):(ms==="mix"?"mixing for "+mt:"draining to "+mt);
+  setFace(mixFace,ms==="idle"?(incoming?"think":"sleepy"):(ms==="mix"?"determined":"happy"),t,2);
+  if(ms==="idle"){portLiq.setAttribute("opacity",0);}else{portLiq.setAttribute("opacity",0.85);portLiq.setAttribute("fill",TC[mt]);}
+  var pa=ms==="idle"?0:(ms==="mix"?t*9:t*3);
+  paddle.setAttribute("transform","translate(1200,214) rotate("+(pa*57.3)+") translate(-1200,-214)");
+  padRect.setAttribute("x",1196);padRect.setAttribute("y",192);
+  padRect2.setAttribute("x",1196);padRect2.setAttribute("y",192);padRect2.setAttribute("transform","rotate(90 1200 214)");
+  for(n=1;n<=6;n++){
+    if(ms==="drain"&&mt===n){streams[n].setAttribute("opacity",1);streams[n].setAttribute("stroke-dashoffset",(t*60)%26);}
+    else streams[n].setAttribute("opacity",0);
+  }
+  /* PLC face and bubble */
+  var op=st.op,bt=null,pm="think";
+  if(op&&t-op.t<1.5){
+    pm=op.k==="blocked"?"worry":"happy";
+    var tx=op.k==="push"?"FFL: load tank "+op.tank:(op.k==="pop"?"FFU: unload tank "+op.tank:"Queued_"+op.tank+" is set: no FFL");
+    bt=tx;
+  }
+  setFace(plcFace,pm,t,4);
+  if(bt)showBubble(bt,clamp(Math.min((t-op.t)/0.15,(op.t+1.5-t)/0.2),0,1));else bub.setAttribute("opacity",0);
+  /* tokens: FIFO */
+  var used=0;
+  st.fifo.forEach(function(k){
+    var x=slotX(k.slot),y=SLOTY,s=1;
+    if(t<k.entT+FLY){
+      var u=ease((t-k.entT)/FLY),p0=[tankC(k.tank),190],p2=[slotX(k.slot),SLOTY],p1=[(p0[0]+p2[0])/2-40,(p0[1]+p2[1])/2-60];
+      var pp=bez(p0,p1,p2,u);x=pp[0];y=pp[1];s=lerp(.55,1,u);
+    }else if(t<k.moveT+0.45){
+      var u2=ease((t-k.moveT)/0.45);x=lerp(slotX(k.prev),slotX(k.slot),u2);
+    }
+    putTok(used++,k.tank,x,y,s,1);
+  });
+  st.exit.forEach(function(e){
+    if(t<e.t+FLY){
+      var u=ease((t-e.t)/FLY),p0=[slotX(0),SLOTY],p1=[640,350],p2=[1030,246],pp=bez(p0,p1,p2,u);
+      putTok(used++,e.tank,pp[0],pp[1],lerp(1,.5,u),u>0.9?clamp((1-u)*10,0,1):1);
+    }
+  });
+  /* blocked call: token goes toward the FIFO, bounces off the XIO */
+  var bl=null;S.pushes.forEach(function(p){if(!p.ok&&t>=p.t&&t<p.t+1.0)bl=p;});
+  xMark.setAttribute("opacity",0);tokG.appendChild(xMark);
+  if(bl){
+    var u3=(t-bl.t)/1.0,go=u3<0.5?ease(u3/0.5):1-ease((u3-0.5)/0.5);
+    var q0=[tankC(bl.tank),196],q1=[tankC(bl.tank)+(slotX(st.fifo.length)-tankC(bl.tank))*0.45,196+(SLOTY-196)*0.45];
+    var xx=lerp(q0[0],q1[0],go),yy=lerp(q0[1],q1[1],go);
+    putTok(used++,bl.tank,xx,yy,.75,1);
+    if(u3>0.35&&u3<0.85){xMark.setAttribute("opacity",1);xMark.setAttribute("transform","translate("+q1[0]+","+q1[1]+")");}
+    tank[bl.tank].q.setAttribute("stroke",u3<0.8?C.alarm:C.ink);
+  }else for(n=1;n<=6;n++)tank[n].q.setAttribute("stroke",C.ink);
+  for(var z=used;z<tokPool.length;z++)if(tokPool[z])tokPool[z].g.setAttribute("opacity",0);
+  /* FIFO pointers and flags */
+  var pos=st.fifo.length;
+  var px=slotX(Math.min(pos,6)),fl=pos>=6;
+  posArrow.setAttribute("transform","translate("+(fl?slotX(5)+41:slotX(pos))+",492)");
+  posTxt.textContent=".POS = "+pos;posTxt.setAttribute("x",clamp(fl?slotX(5)+41:slotX(pos),130,560));
+  posTxt.setAttribute("y",526);
+  function lit(P,on){P.r.setAttribute("fill",on?P.col:"#eaf0f3");P.r.setAttribute("stroke",on?P.col:"#aebcc5");P.t.setAttribute("fill",on?"#fff":C.muted);}
+  lit(pLen,false);lit(pEm,pos===0);lit(pDn,pos>=6);
+  fifoMoved.textContent="values moved: "+st.moved;
+  var ob=st.op&&t-st.op.t<1.3?st.op.k:null;
+  fCodeBg1.setAttribute("opacity",ob==="push"?1:0);fCodeBg2.setAttribute("opacity",ob==="pop"?1:0);
+  rCodeBg1.setAttribute("opacity",ob==="push"?1:0);rCodeBg2.setAttribute("opacity",ob==="pop"?1:0);
+  /* ring */
+  for(i=0;i<8;i++){
+    var r=st.ring[i],R=ringSlots[i];
+    if(!r){R.c.setAttribute("fill","#f4f8fa");R.c.setAttribute("stroke","#aebcc5");R.c.setAttribute("stroke-dasharray","6 5");R.num.textContent="";R.g.setAttribute("transform","");}
+    else{
+      R.num.textContent=r.val;
+      if(r.stale){R.c.setAttribute("fill","#d9e1e6");R.c.setAttribute("stroke","#aebcc5");R.c.setAttribute("stroke-dasharray","6 5");R.num.setAttribute("fill","#8a9aa5");}
+      else{R.c.setAttribute("fill",TC[r.val]);R.c.setAttribute("stroke",C.ink);R.c.setAttribute("stroke-dasharray","");R.num.setAttribute("fill","#fff");}
+      var pop=(!r.stale&&t-r.t<0.4)?1+0.35*Math.sin(Math.PI*(t-r.t)/0.4):1;
+      R.g.setAttribute("transform","translate("+R.sx+","+R.sy+") scale("+pop+") translate("+(-R.sx)+","+(-R.sy)+")");
+    }
+  }
+  function upos(u0,tchg){return (t-tchg>=0.5||tchg<0)?u0:u0-1+ease((t-tchg)/0.5);}
+  var aH=ang(upos(st.headU,st.headT)),aT=ang(upos(st.tailU,st.tailT));
+  var rtH=RR+SR+2,rtT=RR-SR-2;
+  headG.setAttribute("transform","translate("+(RCX+rtH*Math.cos(aH))+","+(RCY+rtH*Math.sin(aH))+") rotate("+(aH*180/Math.PI)+")");
+  tailG.setAttribute("transform","translate("+(RCX+rtT*Math.cos(aT))+","+(RCY+rtT*Math.sin(aT))+") rotate("+(aT*180/Math.PI)+")");
+  var hbx=RCX+(rtH+24)*Math.cos(aH),hby=RCY+(rtH+24)*Math.sin(aH),tbx=RCX+(rtT-24)*Math.cos(aT),tby=RCY+(rtT-24)*Math.sin(aT);
+  headB.setAttribute("cx",hbx);headB.setAttribute("cy",hby);headL.setAttribute("x",hbx);headL.setAttribute("y",hby+5);
+  tailB.setAttribute("cx",tbx);tailB.setAttribute("cy",tby);tailL.setAttribute("x",tbx);tailL.setAttribute("y",tby+5);
+  rHead.textContent="Head = "+(st.headU%8);rTail.textContent="Tail = "+(st.tailU%8);rCount.textContent="Count = "+st.count;
+  rNote.textContent=st.count===0?"Head = Tail and Count = 0: empty":(st.count===8?"Head = Tail and Count = 8: full":"Nothing moves, only the pointers");
+  ringMoved.textContent="values moved: 0";
+}
+
+/* ------------------------------------------------------------ controls */
+var t=0,playing=false,spd=1,lastTs=0;
+var $=function(id){return document.getElementById(id);};
+var playBtn=$("play"),scrub=$("scrub"),clock=$("clock");
+function setPlaying(p){playing=p;playBtn.textContent=p?"Pause":(t>=S.dur-0.01?"Replay":"Play");}
+function load(k,auto){
+  cur=k;S=SIM[k];
+  ["A","B","C"].forEach(function(x){$("sc"+x).setAttribute("aria-pressed",x===k);});
+  scrub.max=S.dur;t=0;scrub.value=0;render(0);setPlaying(!!auto);
+}
+function frame(ts){
+  var dt=(ts-lastTs)/1000;lastTs=ts;if(dt>0.1)dt=0.1;
+  if(playing){t+=dt*spd;if(t>=S.dur){t=S.dur;setPlaying(false);}scrub.value=t;}
+  render(t);clock.textContent=t.toFixed(1)+" s";
+  requestAnimationFrame(frame);
+}
+playBtn.addEventListener("click",function(){if(!playing&&t>=S.dur-0.01)t=0;setPlaying(!playing);});
+$("restart").addEventListener("click",function(){t=0;scrub.value=0;setPlaying(true);});
+["A","B","C"].forEach(function(k){$("sc"+k).addEventListener("click",function(){load(k,true);});});
+$("spd").addEventListener("change",function(e){spd=parseFloat(e.target.value);});
+scrub.addEventListener("input",function(){t=parseFloat(scrub.value);setPlaying(false);});
+
+var qs=location.search,capture=/capture/.test(qs);
+if(capture)document.body.classList.add("capture");
+var embed=/embed/.test(qs)||window.name==="embed";
+if(embed){
+  document.body.classList.add("embed");
+  window.addEventListener("keydown",function(e){
+    var tg=e.target&&e.target.tagName;
+    var nav=["ArrowRight","ArrowLeft","PageDown","PageUp","Home","End","Escape","f","F","n","N","o","O"];
+    var ok=nav.indexOf(e.key)>=0&&tg!=="INPUT"&&tg!=="SELECT";
+    if(e.key===" "&&tg!=="BUTTON"&&tg!=="INPUT"&&tg!=="SELECT")ok=true;
+    if(ok){e.preventDefault();parent.postMessage({deckKey:e.key},"*");}
+  });
+}
+window.seek=function(k,tt){if(k!==cur){cur=k;S=SIM[k];}t=tt;render(tt);return true;};
+window.__dur=function(k){return SIM[k].dur;};
+var reduce=window.matchMedia&&window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+var m=/scenario=([ABC])/.exec(qs);
+load(m?m[1]:"A",!capture&&!reduce);
+window.__ready=true;
+if(!capture)requestAnimationFrame(function(ts){lastTs=ts;frame(ts);});
+})();
+</script>
+</body>
+</html>

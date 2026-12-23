@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Safety Bench</title>
+<style>
+  /* One bench, three panels. 1: the performance level a hazard requires (risk graph). 2: the level a design
+     achieves (category, MTTFd, diagnostic coverage) and the PFHd of a chain. 3: what happens to an emergency stop
+     circuit when a fault gets into it. Teaching numbers are marked as such. */
+  :root{
+    --ground:#EDEFEE; --panel:#FAFBFA; --ink:#14181D; --soft:#5A646B;
+    --rule:#C6CFD2; --live:#C87A00; --live-soft:#F6E6C8;
+    --bad:#B3261E; --bad-soft:#F8E4E1; --good:#2F7D32; --good-soft:#E3F1E4; --warn:#8A5A00; --warn-soft:#F6E6C8;
+    --annot:#B26B00; color-scheme:light;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{
+      --ground:#14181A; --panel:#1C2124; --ink:#E7ECEC; --soft:#98A3A8;
+      --rule:#394246; --live:#F0A63A; --live-soft:#3A2C12;
+      --bad:#E08C82; --bad-soft:#3A2320; --good:#6FBF73; --good-soft:#1F3321; --warn:#F0A63A; --warn-soft:#3A2C12;
+      --annot:#F0A63A; color-scheme:dark;
+    }
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--ground);color:var(--ink);padding:0 16px;font:400 15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  .wrap{max-width:1040px;margin:0 auto;padding:1.5rem 0 2.5rem}
+  h1{font:700 2rem/1.1 system-ui,sans-serif;margin:0 0 .4rem}
+  h2{font:700 1.05rem/1.2 system-ui,sans-serif;margin:0 0 .6rem}
+  .lede{max-width:72ch;color:var(--soft);margin:0 0 1rem}
+  .tabs{display:flex;flex-wrap:wrap;gap:.5rem;margin:0 0 1rem}
+  button{font:500 .95rem system-ui,sans-serif;cursor:pointer;background:var(--panel);color:var(--ink);border:1.5px solid var(--rule);border-radius:3px;padding:.4rem .8rem}
+  button:hover{border-color:var(--live)}
+  button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--live);outline-offset:2px}
+  button[aria-pressed="true"]{background:var(--live-soft);border-color:var(--live)}
+  .panel{display:none}
+  .panel.on{display:block}
+  .grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px}
+  @media (max-width:780px){.grid{grid-template-columns:1fr}}
+  .card{background:var(--panel);border:1.5px solid var(--rule);border-radius:3px;padding:.8rem 1rem;margin-bottom:14px}
+  .row{display:flex;flex-wrap:wrap;gap:.4rem .8rem;align-items:center;margin:0 0 .55rem}
+  .row .lab{min-width:5.5rem;font-weight:600}
+  label{font-size:.9rem;color:var(--soft)}
+  input[type=number],select{font:500 .95rem ui-monospace,Menlo,Consolas,monospace;color:var(--ink);background:var(--ground);border:1.5px solid var(--rule);border-radius:3px;padding:.25rem .4rem;width:6.2rem}
+  select{width:auto;max-width:100%}
+  .seg{display:inline-flex;gap:0}
+  .seg button{border-radius:0;margin-left:-1.5px;padding:.35rem .75rem}
+  .seg button:first-child{border-radius:3px 0 0 3px;margin-left:0}
+  .seg button:last-child{border-radius:0 3px 3px 0}
+  .seg button[aria-pressed="true"]{position:relative;z-index:1}
+  .hint{font-size:.8rem;color:var(--soft)}
+  table{width:100%;border-collapse:collapse;font-size:.9rem}
+  th{font-size:.72rem;letter-spacing:.07em;text-transform:uppercase;text-align:left;color:var(--soft);border-bottom:1.5px solid var(--rule);padding:.3rem .3rem}
+  td{padding:.28rem .3rem;border-bottom:1px solid var(--rule);vertical-align:middle}
+  td.n,th.n{text-align:right;font-family:ui-monospace,Menlo,Consolas,monospace}
+  tr.hit td{background:var(--live-soft);font-weight:700}
+  td.hit{background:var(--live-soft);font-weight:700;outline:2px solid var(--live);outline-offset:-2px}
+  .big{font:700 2.2rem/1 ui-monospace,Menlo,Consolas,monospace}
+  .kv{display:grid;grid-template-columns:auto 1fr;gap:.2rem .9rem;margin:.2rem 0 .6rem}
+  .kv span:nth-child(odd){color:var(--soft);font-size:.9rem}
+  .kv span:nth-child(even){font-family:ui-monospace,Menlo,Consolas,monospace;text-align:right}
+  .msg{border-radius:3px;padding:.6rem .8rem;margin:0 0 .6rem;border:1.5px solid var(--rule)}
+  .msg.good{background:var(--good-soft);border-color:var(--good)}
+  .msg.bad{background:var(--bad-soft);border-color:var(--bad)}
+  .msg.warn{background:var(--warn-soft);border-color:var(--live)}
+  .note{font-size:.84rem;color:var(--soft);max-width:82ch;margin:.4rem 0 0}
+  .chk{display:flex;gap:.45rem;align-items:center;font-size:.9rem;color:var(--ink)}
+  .pill{display:inline-block;font:700 .8rem ui-monospace,Menlo,Consolas,monospace;border:1.5px solid var(--rule);border-radius:3px;padding:.05rem .4rem;background:var(--ground)}
+  ul.out{list-style:none;margin:0;padding:0}
+  ul.out li{padding:.4rem .6rem;border-left:4px solid var(--rule);margin:0 0 .4rem;background:var(--ground)}
+  ul.out li.ok{border-left-color:var(--good)}
+  ul.out li.no{border-left-color:var(--bad)}
+  ul.out li.mid{border-left-color:var(--live)}
+  ul.out li b{display:block;font-size:.78rem;letter-spacing:.06em;text-transform:uppercase;color:var(--soft)}
+  svg.blk{width:100%;height:auto;display:block}
+  svg.blk text{font:600 12px system-ui,sans-serif;fill:var(--ink)}
+  svg.blk .sm{font:400 10.5px system-ui,sans-serif;fill:var(--soft)}
+  svg.blk rect{fill:var(--ground);stroke:var(--ink);stroke-width:1.6}
+  svg.blk rect.f{fill:var(--bad-soft);stroke:var(--bad);stroke-width:2.4}
+  svg.blk line{stroke:var(--ink);stroke-width:1.6}
+  svg.blk line.f{stroke:var(--bad);stroke-width:2.4;stroke-dasharray:5 3}
+  body.embed{padding:6px 10px;overflow:hidden;height:100vh}
+  body.embed .lede,body.embed .note,body.embed h1{display:none}
+  body.embed.notabs .tabs{display:none}
+  body.embed .wrap{padding:0}
+  body.embed .card{padding:.55rem .8rem;margin-bottom:8px}
+  body.embed .grid{gap:10px}
+  body.embed .msg{padding:.45rem .7rem;margin-bottom:.4rem}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>Safety Bench</h1>
+<p class="lede">Three checks from the functional safety session. The level a hazard requires, the level a design achieves, and what a fault does to an emergency stop. The tables are the 2015 edition of ISO 13849-1 as summarized in the course notes. Teaching numbers are marked, and none of this replaces the standard.</p>
+<div class="tabs" role="group" aria-label="Panels">
+  <button type="button" id="tab-graph" data-p="graph" aria-pressed="true">1. Required level</button>
+  <button type="button" id="tab-arch" data-p="arch" aria-pressed="false">2. Achieved level</button>
+  <button type="button" id="tab-estop" data-p="estop" aria-pressed="false">3. Break the emergency stop</button>
+</div>
+
+<!-- ============ PANEL 1: RISK GRAPH ============ -->
+<section class="panel on" id="p-graph" aria-label="Required performance level">
+ <div class="grid">
+  <div>
+   <div class="card">
+    <h2>Three questions about one hazard</h2>
+    <div class="row"><span class="lab">Severity</span>
+     <span class="seg" id="g-S"><button type="button" data-v="1" aria-pressed="true">S1 slight, reversible</button><button type="button" data-v="2" aria-pressed="false">S2 serious or fatal</button></span></div>
+    <div class="row"><span class="lab">Exposure</span>
+     <span class="seg" id="g-F"><button type="button" data-v="1" aria-pressed="true">F1 seldom or brief</button><button type="button" data-v="2" aria-pressed="false">F2 frequent or long</button></span></div>
+    <div class="row"><span class="lab">Avoidance</span>
+     <span class="seg" id="g-P"><button type="button" data-v="1" aria-pressed="true">P1 possible</button><button type="button" data-v="2" aria-pressed="false">P2 scarcely possible</button></span></div>
+    <div class="row"><span class="hint">Try an example:</span>
+     <button type="button" data-ex="1,1,1">Bench motor</button>
+     <button type="button" data-ex="2,1,2">Guard door, screw feeder</button>
+     <button type="button" data-ex="2,2,2">Press brake</button></div>
+   </div>
+   <div class="card"><div id="g-why"></div></div>
+  </div>
+  <div>
+   <div class="card">
+    <h2>Required performance level</h2>
+    <div class="row"><span class="big" id="g-plr">PLr a</span><span class="pill" id="g-path">S1 F1 P1</span></div>
+    <div id="g-msg" class="msg good"></div>
+    <table id="g-tab"><thead><tr><th>Path</th><th>PLr</th></tr></thead><tbody></tbody></table>
+    <p class="note">The graph is from ISO 13849-1, Annex A. A team argues about the answers and writes the reasons down. The level belongs to one safety function, not to the machine.</p>
+   </div>
+  </div>
+ </div>
+</section>
+
+<!-- ============ PANEL 2: ARCHITECTURE AND CHAIN ============ -->
+<section class="panel" id="p-arch" aria-label="Achieved performance level">
+ <div class="grid">
+  <div>
+   <div class="card">
+    <h2>The design: category, MTTFd, coverage</h2>
+    <div class="row"><label for="a-cat">Category</label>
+      <select id="a-cat"><option>B</option><option>1</option><option>2</option><option selected>3</option><option>4</option></select>
+      <label for="a-mttf">MTTFd per channel</label>
+      <select id="a-mttf"><option value="0">Low, 3 to under 10 y</option><option value="1">Medium, 10 to under 30 y</option><option value="2" selected>High, 30 to 100 y</option></select></div>
+    <div class="row"><label for="a-dc">Diagnostic coverage</label>
+      <select id="a-dc"><option value="none">None, under 60 %</option><option value="low">Low, 60 to under 90 %</option><option value="med" selected>Medium, 90 to under 99 %</option><option value="high">High, 99 % or more</option></select>
+      <label class="chk"><input type="checkbox" id="a-ccf" checked> Common cause score 65 or more</label></div>
+    <div id="a-msg" class="msg good"></div>
+    <div class="row"><span class="big" id="a-pl">PL d</span><span class="hint" id="a-cmp"></span></div>
+    <table id="a-tab"><thead><tr><th>MTTFd</th><th>B</th><th>1</th><th>2 low</th><th>2 med</th><th>3 low</th><th>3 med</th><th>4 high</th></tr></thead><tbody></tbody></table>
+    <p class="note">Table 7 of ISO 13849-1:2015, simplified method. n/a means the combination is not covered, so no level can be read from it. The 2023 edition revised parts of the standard, so check the edition you design to.</p>
+   </div>
+  </div>
+  <div>
+   <div class="card">
+    <h2>The chain: PFHd of each link</h2>
+    <p class="hint" style="margin:0 0 .5rem">Units of 1e-7 per hour. The three presets are teaching values, not data sheet numbers.</p>
+    <div class="row"><label for="c-1">Sense</label><input type="number" id="c-1" value="2" min="0" step="0.1">
+      <label for="c-2">Decide</label><input type="number" id="c-2" value="1" min="0" step="0.1">
+      <label for="c-3">Act</label><input type="number" id="c-3" value="4" min="0" step="0.1"></div>
+    <div class="row"><button type="button" data-c="2,1,4">Good chain</button><button type="button" data-c="2,1,9">Poor output</button><button type="button" data-c="0.3,0.2,0.4">Press brake attempt</button></div>
+    <div class="kv" id="c-kv"></div>
+    <div id="c-msg" class="msg good"></div>
+    <table id="c-tab"><thead><tr><th>PL</th><th>PFHd per hour</th><th>SIL</th></tr></thead><tbody></tbody></table>
+    <p class="note">PFHd values add in series. A band alone does not make a PL: the category, the coverage and the common cause score still have to be met.</p>
+   </div>
+  </div>
+ </div>
+</section>
+
+<!-- ============ PANEL 3: BREAK THE E-STOP ============ -->
+<section class="panel" id="p-estop" aria-label="Break the emergency stop">
+ <div class="grid">
+  <div>
+   <div class="card">
+    <h2>The circuit</h2>
+    <div class="row"><span class="seg" id="e-circ">
+      <button type="button" data-v="1" aria-pressed="false">1. One channel</button>
+      <button type="button" data-v="2" aria-pressed="false">2. Two channels</button>
+      <button type="button" data-v="3" aria-pressed="true">3. Two, monitored</button></span></div>
+    <svg class="blk" id="e-svg" viewBox="0 0 520 150" role="img" aria-label="Circuit blocks"></svg>
+    <p class="hint" id="e-desc" style="margin:.4rem 0 0"></p>
+   </div>
+   <div class="card">
+    <h2>The fault</h2>
+    <div class="row"><label for="e-fault">Put this fault in</label>
+     <select id="e-fault">
+      <option value="none">No fault</option>
+      <option value="weld">A contactor welds closed</option>
+      <option value="s24">Channel 1 shorted to the supply</option>
+      <option value="open">Channel 1 wire broken</option>
+      <option value="xs">Short between the two channels</option>
+      <option value="rst">Reset button jammed closed</option></select></div>
+   </div>
+  </div>
+  <div>
+   <div class="card">
+    <h2>What happens</h2>
+    <div id="e-head" class="msg good"></div>
+    <ul class="out" id="e-out"></ul>
+    <p class="note">Plain circuits 1 and 2 restart when the reset is pressed, with nothing checking it. Circuit 3 has cross-fault detection, a feedback loop from both contactors and a monitored reset, as in the figure in the notes.</p>
+   </div>
+  </div>
+ </div>
+</section>
+</div>
+
+<script>
+(function(){
+"use strict";
+function $(id){return document.getElementById(id);}
+function f(x,d){return (Math.round(x*Math.pow(10,d))/Math.pow(10,d)).toFixed(d);}
+function setMsg(el,cls,txt){el.className="msg "+cls;el.textContent=txt;}
+function seg(id,cb){
+  var box=$(id);
+  Array.prototype.forEach.call(box.querySelectorAll("button"),function(b){
+    b.addEventListener("click",function(){
+      Array.prototype.forEach.call(box.querySelectorAll("button"),function(x){x.setAttribute("aria-pressed",x===b?"true":"false");});
+      cb();
+    });
+  });
+}
+function segVal(id){var b=$(id).querySelector('button[aria-pressed="true"]');return b?parseInt(b.getAttribute("data-v"),10):1;}
+function segSet(id,v){Array.prototype.forEach.call($(id).querySelectorAll("button"),function(x){x.setAttribute("aria-pressed",parseInt(x.getAttribute("data-v"),10)===v?"true":"false");});}
+
+/* ---------- panel 1: risk graph ---------- */
+// index = (S-1)*4 + (F-1)*2 + (P-1)
+var PLR=["a","b","b","c","c","d","d","e"];
+var STORE={plr:"a"};
+var G_WHY={
+  S:{1:"Severity S1: slight injury, normally reversible, such as a bruise or a cut.",2:"Severity S2: serious injury, irreversible, or death, such as an amputation."},
+  F:{1:"Exposure F1: seldom, or for a short time.",2:"Exposure F2: frequent, or for a long time."},
+  P:{1:"Avoidance P1: possible under certain conditions, such as a slow machine that gives a warning.",2:"Avoidance P2: scarcely possible, such as something fast or unseen."}
+};
+function graph(){
+  var S=segVal("g-S"),F=segVal("g-F"),P=segVal("g-P");
+  var i=(S-1)*4+(F-1)*2+(P-1), L=PLR[i];
+  STORE.plr=L;
+  $("g-plr").textContent="PLr "+L;
+  $("g-path").textContent="S"+S+" F"+F+" P"+P;
+  var txt={a:"Lowest requirement. A simple single channel built from basic components can be enough.",
+           b:"Low requirement. Category B reaches b, and category 1 reaches c.",
+           c:"Moderate requirement. A well-tried single channel (category 1) reaches c.",
+           d:"High requirement. Two channels that check each other, or a tested channel (category 2 or 3).",
+           e:"Highest requirement. Only two channels with high diagnostic coverage and a high MTTFd (category 4) reach e."}[L];
+  setMsg($("g-msg"),L<"d"?"good":(L==="d"?"warn":"bad"),txt);
+  $("g-why").innerHTML="<h2>What you chose</h2><ul class='out'><li class='ok'><b>Severity</b>"+G_WHY.S[S]+"</li><li class='ok'><b>Exposure</b>"+G_WHY.F[F]+"</li><li class='ok'><b>Avoidance</b>"+G_WHY.P[P]+"</li></ul>";
+  var h="",k,s,ff,p;
+  for(k=0;k<8;k++){s=Math.floor(k/4)+1;ff=Math.floor((k%4)/2)+1;p=(k%2)+1;
+    h+="<tr"+(k===i?" class='hit'":"")+"><td>S"+s+" F"+ff+" P"+p+"</td><td>PLr "+PLR[k]+"</td></tr>";}
+  $("g-tab").querySelector("tbody").innerHTML=h;
+  arch();
+}
+seg("g-S",graph);seg("g-F",graph);seg("g-P",graph);
+Array.prototype.forEach.call(document.querySelectorAll("[data-ex]"),function(b){
+  b.addEventListener("click",function(){var v=b.getAttribute("data-ex").split(",").map(Number);segSet("g-S",v[0]);segSet("g-F",v[1]);segSet("g-P",v[2]);graph();});
+});
+
+/* ---------- panel 2: architecture, then the chain ---------- */
+var COLS=["B","1","2l","2m","3l","3m","4h"];
+var T7=[["a","n","a","b","b","c","n"],["b","n","b","c","c","d","n"],["n","c","c","d","d","d","e"]]; // rows: low, medium, high MTTFd
+function colFor(cat,dc){
+  if(cat==="B")return dc==="none"?0:-1;
+  if(cat==="1")return dc==="none"?1:-1;
+  if(cat==="2")return dc==="low"?2:(dc==="med"?3:-1);
+  if(cat==="3")return dc==="low"?4:(dc==="med"?5:-1);
+  if(cat==="4")return dc==="high"?6:-1;
+  return -1;
+}
+var ORDER="abcde";
+function cmp(achieved){
+  var r=STORE.plr;
+  if(!achieved)return "Required here: PLr "+r+".";
+  return ORDER.indexOf(achieved)>=ORDER.indexOf(r)?"Meets the PLr "+r+" from panel 1.":"Falls short of the PLr "+r+" from panel 1.";
+}
+function arch(){
+  var cat=$("a-cat").value, row=parseInt($("a-mttf").value,10), dc=$("a-dc").value, ccf=$("a-ccf").checked;
+  var c=colFor(cat,dc), pl=null, msg="", cls="good";
+  var need={"B":"no diagnostic coverage","1":"no diagnostic coverage","2":"low or medium coverage","3":"low or medium coverage","4":"high coverage"}[cat];
+  if(c<0){msg="Category "+cat+" is a design with "+need+". Change the coverage or the category.";cls="warn";}
+  else{
+    var v=T7[row][c];
+    if(v==="n"){msg="The table does not cover this combination, so no level can be claimed from it. "+(cat==="1"?"Category 1 needs a high MTTFd.":(cat==="4"?"Category 4 needs a high MTTFd.":"Raise the MTTFd or change the category."));cls="warn";}
+    else if((cat==="2"||cat==="3"||cat==="4")&&!ccf){msg="The table reads PL "+v+", but categories 2, 3 and 4 also need a common cause score of 65 or more. Without it no level can be claimed.";cls="bad";}
+    else{pl=v;msg="The table gives PL "+v+" for category "+cat+", "+["low","medium","high"][row]+" MTTFd and "+{none:"no",low:"low",med:"medium",high:"high"}[dc]+" diagnostic coverage.";
+         cls=ORDER.indexOf(v)>=ORDER.indexOf(STORE.plr)?"good":"bad";}
+  }
+  setMsg($("a-msg"),cls,msg);
+  $("a-pl").textContent=pl?("PL "+pl):"no PL";
+  $("a-cmp").textContent=cmp(pl);
+  var h="",r,k,names=["Low","Medium","High"];
+  for(r=0;r<3;r++){h+="<tr><td>"+names[r]+"</td>";
+    for(k=0;k<7;k++){var cell=T7[r][k];h+="<td"+((k===c&&r===row)?" class='hit'":"")+">"+(cell==="n"?"n/a":cell)+"</td>";}
+    h+="</tr>";}
+  $("a-tab").querySelector("tbody").innerHTML=h;
+  chain();
+}
+var BANDS=[["a",100,1000,"1e-5 to under 1e-4","none"],["b",30,100,"3e-6 to under 1e-5","1"],["c",10,30,"1e-6 to under 3e-6","1"],["d",1,10,"1e-7 to under 1e-6","2"],["e",0.1,1,"1e-8 to under 1e-7","3"]];
+function chain(){
+  var a=parseFloat($("c-1").value)||0,b=parseFloat($("c-2").value)||0,c=parseFloat($("c-3").value)||0;
+  var t=a+b+c, pl=null, sil="none", i;
+  for(i=0;i<BANDS.length;i++){if(t>=BANDS[i][1]&&t<BANDS[i][2]){pl=BANDS[i][0];sil=BANDS[i][4];}}
+  var note="";
+  if(t>=1000)note="Above the PL a band: no level can be claimed.";
+  else if(t<0.1)note="Below the PL e band: PL e is the highest level, and the structure still has to meet category 4.";
+  if(t<0.1&&t>=0)pl="e",sil="3";
+  $("c-kv").innerHTML="<span>Total PFHd</span><span>"+f(t*1e-7*1e7,2)+" × 1e-7 /h</span><span>Chain level</span><span>"+(pl?("PL "+pl+", SIL "+sil):"none")+"</span><span>Weakest link</span><span>"+(a>=b&&a>=c?"Sense":(b>=a&&b>=c?"Decide":"Act"))+" ("+f(Math.max(a,b,c),2)+")</span>";
+  var ok=pl&&ORDER.indexOf(pl)>=ORDER.indexOf(STORE.plr);
+  setMsg($("c-msg"),ok?"good":"bad",(pl?"By PFHd alone the chain is PL "+pl+". ":"")+(ok?"That meets the PLr "+STORE.plr+" from panel 1.":"The PLr from panel 1 is "+STORE.plr+", so it does not pass.")+(note?" "+note:""));
+  var h="";BANDS.slice().reverse().forEach(function(r){h+="<tr"+(r[0]===pl?" class='hit'":"")+"><td>"+r[0]+"</td><td>"+r[3]+"</td><td>"+r[4]+"</td></tr>";});
+  $("c-tab").querySelector("tbody").innerHTML=h;
+}
+["a-cat","a-mttf","a-dc","a-ccf"].forEach(function(id){$(id).addEventListener("change",arch);});
+["c-1","c-2","c-3"].forEach(function(id){$(id).addEventListener("input",chain);$(id).addEventListener("change",chain);});
+Array.prototype.forEach.call(document.querySelectorAll("[data-c]"),function(b){
+  b.addEventListener("click",function(){var v=b.getAttribute("data-c").split(",");$("c-1").value=v[0];$("c-2").value=v[1];$("c-3").value=v[2];chain();});
+});
+
+/* ---------- panel 3: break the emergency stop ---------- */
+var CIRC={
+  1:"One channel: one contact, one contactor, a plain reset button. A single fault can lose the stop and nothing checks.",
+  2:"Two channels: two contacts, two contactors in series, a plain reset. Redundant, but nothing detects a fault in either channel.",
+  3:"Two channels with a safety relay: cross-fault detection, a feedback loop from both contactors, and a monitored reset."
+};
+// result per fault and circuit: [stops, found, restart/verdict class, headline, line1, line2, line3]
+var R={
+ none:{1:["ok","ok","good","Working as designed.","Pressing the button removes power.","Nothing is wrong, so there is nothing to find.","One channel is only as good as its parts until the first fault."],
+       2:["ok","ok","good","Working as designed.","Pressing the button removes power through two contactors.","Nothing is wrong, so there is nothing to find.","A second channel pays off when the first one fails."],
+       3:["ok","ok","good","Working as designed.","Pressing the button removes power through two contactors.","The relay checks both channels and both contactors on every cycle.","A reset is accepted only if everything checks out."]},
+ weld:{1:["no","no","bad","Dangerous failure, and nobody knows.","The only contactor is welded. Pressing the button does not remove power.","No part of the circuit looks at the contactor, so the fault stays hidden.","The machine runs through an emergency stop."],
+       2:["ok","no","warn","Still stops, with one failure already in.","The second contactor still removes power.","Nothing detects the weld. One contactor is the only thing left, and no one has been told.","The next failure of the second contactor loses the stop."],
+       3:["ok","ok","good","Stops, and the fault is found before the next demand.","The second contactor still removes power.","The welded contactor's normally closed contact stays open, so the feedback loop refuses the reset.","The machine will not restart until the contactor is replaced."]},
+ s24:{1:["no","no","bad","The stop is bypassed.","Channel 1 is tied to the supply, so opening the contact changes nothing.","One channel and no cross-check: the button is dead and looks normal.","The emergency stop does nothing."],
+      2:["ok","no","warn","Still stops through channel 2.","Channel 2 opens and removes power.","Nothing compares the channels, so the bypassed one is not found.","The stop now rests on one channel."],
+      3:["ok","ok","good","Stops, and the relay sees the channels disagree.","Channel 2 opens and removes power.","With the button released, channel 1 never opened: the relay refuses the reset.","The fault is found at the first press."]},
+ open:{1:["ok","ok","good","Fails safe, and someone will notice.","An open wire drops the channel, so power is removed.","The machine will not run, so somebody goes looking.","Open circuits are the friendly fault."],
+       2:["ok","ok","good","Fails safe, and someone will notice.","An open channel drops its contactor, so power is removed.","The machine will not run, so somebody goes looking.","Open circuits are the friendly fault."],
+       3:["ok","ok","good","Fails safe, and the relay says which channel.","The relay sees one channel open and the other closed.","It will not start and the status output shows the fault.","The PLC can log it, since the relay reports the state."]},
+ xs:{1:["ok","ok","good","Does not apply to one channel.","There is no second channel to short to.","This fault is one of the reasons the second channel needs cross-fault detection.","Pick circuit 2 or 3 to see it."],
+     2:["ok","no","warn","Still stops, but the channels are no longer independent.","Both contacts open on a press, so power is removed.","Nothing detects the short. A later failure of one contact can be hidden by the other channel.","Redundancy is gone and nobody knows."],
+     3:["ok","ok","good","Stops, and the relay sees the short.","The relay checks that the two channels are separate.","The short is found, and the reset is refused until it is repaired.","This is what cross-fault detection is for."]},
+ rst:{1:["ok","no","bad","Restarts the moment the button is released.","The stop works. The reset button is jammed closed.","Releasing the emergency stop restarts the machine, because nothing checks the reset.","A restart with no deliberate action is the failure the standards forbid."],
+      2:["ok","no","bad","Restarts the moment the button is released.","The stop works. The reset button is jammed closed.","Releasing the emergency stop restarts the machine, because nothing checks the reset.","A restart with no deliberate action is the failure the standards forbid."],
+      3:["ok","ok","good","Stays stopped, and the fault is found.","The monitored reset needs a press that starts after the button was released.","A reset held closed is never accepted, so the relay refuses to restart.","The machine stays stopped until the reset is repaired."]}
+};
+var KEYS=["none","weld","s24","open","xs","rst"];
+function svgBlocks(circ,fault){
+  var x=function(n){return n;};
+  var s="";
+  function box(px,py,w,h,t,bad,sub){s+='<rect x="'+px+'" y="'+py+'" width="'+w+'" height="'+h+'" rx="3"'+(bad?' class="f"':'')+'/><text x="'+(px+w/2)+'" y="'+(py+h/2+(sub?-1:4))+'" text-anchor="middle">'+t+'</text>'+(sub?'<text class="sm" x="'+(px+w/2)+'" y="'+(py+h/2+12)+'" text-anchor="middle">'+sub+'</text>':'');}
+  function ln(x1,y1,x2,y2,bad){s+='<line x1="'+x1+'" y1="'+y1+'" x2="'+x2+'" y2="'+y2+'"'+(bad?' class="f"':'')+'/>';}
+  var wb=fault==="weld", s24=fault==="s24", op=fault==="open", xs=fault==="xs", rs=fault==="rst";
+  if(circ===1){
+    box(10,52,100,44,"E-stop",s24||op,"1 contact");
+    box(170,52,110,44,rs?"Reset":"Reset",rs,"plain");
+    box(340,52,110,44,"Contactor",wb,"1 only");
+    box(460,52,50,44,"Motor",false);
+    ln(110,74,170,74,s24||op);ln(280,74,340,74,false);ln(450,74,460,74,false);
+  }else if(circ===2){
+    box(10,20,100,44,"E-stop",s24||op,"channel 1");
+    box(10,84,100,44,"E-stop",xs,"channel 2");
+    box(170,52,110,44,"Reset",rs,"plain");
+    box(340,20,110,44,"Contactor",wb,"KM1");
+    box(340,84,110,44,"Contactor",false,"KM2");
+    box(460,52,50,44,"Motor",false);
+    ln(110,42,170,66,s24||op);ln(110,106,170,82,xs);ln(280,66,340,42,false);ln(280,82,340,106,false);ln(450,42,460,70,false);ln(450,106,460,80,false);
+  }else{
+    box(10,20,100,44,"E-stop",s24||op,"channel 1");
+    box(10,84,100,44,"E-stop",xs,"channel 2");
+    box(150,36,130,76,"Safety relay",false,"checks all");
+    box(340,20,110,44,"Contactor",wb,"KM1");
+    box(340,84,110,44,"Contactor",false,"KM2");
+    box(460,52,50,44,"Motor",false);
+    ln(110,42,150,56,s24||op);ln(110,106,150,92,xs);ln(280,56,340,42,false);ln(280,92,340,106,false);ln(450,42,460,70,false);ln(450,106,460,80,false);
+    s+='<text class="sm" x="215" y="138" text-anchor="middle">'+(rs?"reset (jammed)":"monitored reset")+'</text>';
+  }
+  $("e-svg").innerHTML=s;
+}
+function estop(){
+  var c=segVal("e-circ"), fk=$("e-fault").value, r=R[fk][c];
+  $("e-desc").textContent=CIRC[c];
+  svgBlocks(c,fk);
+  setMsg($("e-head"),r[2],r[3]);
+  var tag=function(v){return v==="ok"?"ok":(v==="no"?"no":"mid");};
+  var stopsCls=r[0]==="ok"?"ok":"no";
+  var foundCls=r[1]==="ok"?"ok":"no";
+  var third=(r[2]==="good")?"ok":(r[2]==="warn"?"mid":"no");
+  $("e-out").innerHTML="<li class='"+stopsCls+"'><b>Does the stop work</b>"+r[4]+"</li><li class='"+foundCls+"'><b>Is the fault found</b>"+r[5]+"</li><li class='"+third+"'><b>The next demand</b>"+r[6]+"</li>";
+}
+seg("e-circ",estop);
+$("e-fault").addEventListener("change",estop);
+
+/* ---------- tabs and embedding ---------- */
+var nm=window.name||"", EMBED=nm.indexOf("embed")===0;
+var ROUTE=(nm.split(":")[1]||"")||(location.hash||"").replace("#","");
+var PANELS=["graph","arch","estop"];
+function setPanel(p){
+  if(PANELS.indexOf(p)<0)p="graph";
+  PANELS.forEach(function(x){
+    $("p-"+x).classList.toggle("on",x===p);
+    $("tab-"+x).setAttribute("aria-pressed",x===p?"true":"false");
+  });
+}
+Array.prototype.forEach.call(document.querySelectorAll(".tabs button"),function(b){
+  b.addEventListener("click",function(){setPanel(b.getAttribute("data-p"));});
+});
+window.addEventListener("hashchange",function(){if(!EMBED)setPanel((location.hash||"").replace("#",""));});
+if(EMBED){document.body.classList.add("embed");if(ROUTE)document.body.classList.add("notabs");}
+graph();estop();setPanel(ROUTE);
+})();
+</script>
+</body>
+</html>

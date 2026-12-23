@@ -1,0 +1,610 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>STW1 and ZSW1 Exchange</title>
+<style>
+/* Layout idea: one 16:9 cartoon stage (PLC, belts, drive, motor, two bit panels) with a slim control bar under it. */
+:root{
+  --page:#dfe9ee;
+  --ink:#1c2a35;
+  --muted:#5f7280;
+  --stw:#e8820c;
+  --zsw:#6f4bdb;
+  --accent:#0f9d9a;
+  color-scheme:light;
+}
+html,body{margin:0;padding:0;background:var(--page);color:var(--ink);
+  font-family:"Trebuchet MS","Segoe UI",system-ui,sans-serif}
+body{display:flex;flex-direction:column;align-items:center;gap:12px;padding:16px;box-sizing:border-box}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.stage{width:100%;max-width:1280px;border-radius:18px;overflow:hidden;box-shadow:0 6px 24px rgba(28,42,53,.18);background:#eaf4f8}
+svg{display:block;width:100%;height:auto}
+.bar{width:100%;max-width:1280px;display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px}
+.seg{display:flex;border-radius:10px;overflow:hidden;border:2px solid var(--ink)}
+button,select{font:inherit;color:var(--ink)}
+.seg button{border:0;background:#fff;padding:8px 14px;cursor:pointer;font-weight:700}
+.seg button[aria-pressed="true"]{background:var(--ink);color:#fff}
+.btn{border:2px solid var(--ink);background:#fff;border-radius:10px;padding:7px 14px;cursor:pointer;font-weight:700;min-width:92px}
+.btn:hover{background:#f3f8fa}
+select{border:2px solid var(--ink);background:#fff;border-radius:10px;padding:7px 8px}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.scrub{flex:1 1 220px;display:flex;align-items:center;gap:10px;min-width:220px}
+.scrub input{flex:1;accent-color:var(--accent)}
+.time{font-variant-numeric:tabular-nums;color:var(--muted);min-width:78px;text-align:right}
+.note{width:100%;max-width:1280px;font-size:14px;line-height:1.5;color:var(--muted);margin:0}
+body.capture{padding:0;gap:0;background:#eaf4f8}
+body.capture .stage{max-width:none;border-radius:0;box-shadow:none}
+body.capture .bar,body.capture .note{display:none}
+body.embed{padding:0;gap:0;height:100vh;justify-content:flex-start;overflow:hidden;background:#eaf4f8}
+body.embed .stage{max-width:none;width:min(100vw,calc((100vh - 54px)*16/9));border-radius:0;box-shadow:none}
+body.embed .bar{max-width:none;padding:7px 12px;box-sizing:border-box;gap:8px 12px}
+body.embed .note{display:none}
+@media (max-width:560px){ .btn{min-width:0} }
+</style>
+</head>
+<body>
+<h1 class="sr">STW1 and ZSW1 exchanged between a PLC and a drive</h1>
+<div class="stage"><svg id="scene" viewBox="0 0 1280 720" role="img" aria-label="Cartoon of a PLC and a motor drive passing the 16-bit control word STW1 and status word ZSW1 back and forth"></svg></div>
+
+<div class="bar" id="bar">
+  <div class="seg" role="group" aria-label="Scenario">
+    <button id="scA" type="button" aria-pressed="true">Start-up</button>
+    <button id="scB" type="button" aria-pressed="false">Fault and acknowledge</button>
+  </div>
+  <button class="btn" id="play" type="button">Play</button>
+  <button class="btn" id="restart" type="button">Restart</button>
+  <label for="spd" class="time" style="min-width:0">Speed</label>
+  <select id="spd"><option value="0.5">0.5x</option><option value="1" selected>1x</option><option value="1.5">1.5x</option><option value="2">2x</option></select>
+  <div class="scrub"><input id="scrub" type="range" min="0" max="27" step="0.05" value="0" aria-label="Position in the animation"><span class="time" id="clock">0.0 s</span></div>
+</div>
+<p class="note">Teaching values built from the bit table, not captured from a drive. Real words cross every network cycle, which is milliseconds, so this slows the exchange down and skips the cycles where nothing changes. The control words follow Siemens application example 38844967 (an S7-300 example, but the words are the same on the G120). Only ZSW1 bits 0 to 5 have names here because only those were checked against the G120 list manual.</p>
+
+<script>
+(function(){
+"use strict";
+var NS="http://www.w3.org/2000/svg";
+var svg=document.getElementById("scene");
+var C={ink:"#1c2a35",muted:"#5f7280",stw:"#e8820c",zsw:"#6f4bdb",plc:"#3a6fe0",plcD:"#2b55b8",drive:"#0f9d9a",driveD:"#0b7775",alarm:"#e2373f",belt:"#46555f",floor:"#c4d4db"};
+var MONO='ui-monospace,Menlo,Consolas,"DejaVu Sans Mono",monospace';
+
+function el(tag,attrs,parent){
+  var e=document.createElementNS(NS,tag);
+  for(var k in attrs){ if(attrs[k]!==undefined) e.setAttribute(k,attrs[k]); }
+  if(parent) parent.appendChild(e);
+  return e;
+}
+function txt(parent,x,y,s,size,fill,opts){
+  opts=opts||{};
+  var t=el("text",{x:x,y:y,"font-size":size,fill:fill,"font-weight":opts.weight||"400","text-anchor":opts.anchor||"start","font-family":opts.font||""},parent);
+  t.textContent=s; return t;
+}
+function hex(w){ return w.toString(16).toUpperCase().padStart(4,"0"); }
+function lerp(a,b,p){ return a+(b-a)*p; }
+function clamp(v,a,b){ return Math.max(a,Math.min(b,v)); }
+
+/* ---------------- scenarios ---------------- */
+var SC={
+ A:{dur:27,stw0:0x0000,zsw0:0x0000,
+  msgs:[
+   {d:"S",w:0x047E,t0:2.0,t1:5.2},
+   {d:"Z",w:0x0231,t0:7.2,t1:10.4},
+   {d:"S",w:0x047F,t0:12.4,t1:15.6},
+   {d:"Z",w:0x0237,t0:17.6,t1:20.8}],
+  caps:[
+   [0,"Every network cycle the PLC mails the drive one 16-bit word, STW1, and the drive mails one back, ZSW1."],
+   [2.0,"PLC to drive: STW1 = 047E. Bits 1 to 6 and bit 10 are set."],
+   [5.2,"Nothing is stopping the drive, the setpoint is on and the PLC is in control. Bit 0, the ON command, is still off."],
+   [7.2,"Drive to PLC: ZSW1 = 0231."],
+   [10.4,"Bit 0 is lit, so the drive is ready to switch on. Bits 4 and 5 say OFF2 and OFF3 are not active."],
+   [12.4,"PLC to drive: STW1 = 047F."],
+   [15.6,"047F is 047E plus bit 0, the ON command. The two words are one bit apart, and the motor starts."],
+   [17.6,"Drive to PLC: ZSW1 = 0237."],
+   [20.8,"Ready, operation enabled, no fault. Bit 2 tells the PLC the motor is running."],
+   [23.4,"Then it repeats every cycle with the same two words, until something changes."]],
+  plc:[[0,"happy"],[5.2,"think"],[10.4,"happy"]],
+  drv:[[0,"happy"],[2.0,"think"],[7.2,"happy"]],
+  speed:[[0,0],[15.6,0],[19.5,9],[27,9]],
+  fault:[],
+  bubbles:[
+   {w:"plc",t0:0.5,t1:2.0,s:"Morning, drive!"},
+   {w:"drv",t0:5.3,t1:7.1,s:"Got it. Waiting for ON."},
+   {w:"plc",t0:10.5,t1:12.3,s:"Ready! Time for ON."},
+   {w:"drv",t0:15.7,t1:17.5,s:"ON received. Spinning up!"},
+   {w:"plc",t0:21.0,t1:23.4,s:"Running. No fault. Nice."}],
+  focus:[]},
+ B:{dur:27,stw0:0x047F,zsw0:0x0237,
+  msgs:[
+   {d:"Z",w:0x0238,t0:3.0,t1:6.2},
+   {d:"S",w:0x0480,t0:9.5,t1:12.7},
+   {d:"S",w:0x047E,t0:14.7,t1:17.9},
+   {d:"Z",w:0x0231,t0:19.4,t1:22.6}],
+  caps:[
+   [0,"Running. STW1 = 047F goes out and ZSW1 = 0237 comes back, every cycle."],
+   [2.0,"Then the drive trips on a fault."],
+   [3.0,"Drive to PLC: ZSW1 = 0238."],
+   [6.2,"Bit 3 is lit: fault present. Bits 0 to 2 dropped. The PLC tests it with ZSW1 AND 0008."],
+   [9.5,"PLC to drive: STW1 = 0480. Bit 10 keeps the PLC in control and bit 7 acknowledges the fault."],
+   [12.7,"The drive sees the acknowledge and clears its fault. STW1 now has only bits 7 and 10 set."],
+   [14.7,"PLC to drive: STW1 = 047E again. Bit 0, the ON command, is still off."],
+   [17.9,"Same word as at start-up. The drive answers when it is ready."],
+   [19.4,"Drive to PLC: ZSW1 = 0231."],
+   [22.6,"Bit 3 is off, the fault is gone, and bit 0 says ready to switch on. Sending 047F would start the motor again."]],
+  plc:[[0,"happy"],[6.2,"worry"],[12.7,"think"],[22.6,"happy"]],
+  drv:[[0,"happy"],[2.0,"alarm"],[12.7,"happy"]],
+  speed:[[0,9],[2.0,9],[4.0,0],[27,0]],
+  fault:[[2.0,13.2]],
+  bubbles:[
+   {w:"drv",t0:2.1,t1:3.9,s:"Ouch! Fault!"},
+   {w:"plc",t0:6.3,t1:9.4,s:"ZSW1 AND 0008 is not 0. Fault!"},
+   {w:"drv",t0:12.8,t1:14.6,s:"Acknowledged. Phew."},
+   {w:"plc",t0:22.7,t1:25.5,s:"Ready to switch on. Run again?"}],
+  focus:[{p:"Z",bit:3,t0:6.2,t1:9.4}]}
+};
+var cur="A";
+var angleCache={};
+function buildAngles(k){
+  var s=SC[k],dt=1/120,n=Math.ceil(s.dur/dt)+2,arr=new Float64Array(n),a=0;
+  for(var i=0;i<n;i++){ arr[i]=a; a+=speedAt(s.speed,i*dt)*dt; }
+  angleCache[k]=arr;
+}
+function speedAt(kf,t){
+  if(t<=kf[0][0]) return kf[0][1];
+  for(var i=1;i<kf.length;i++){
+    if(t<=kf[i][0]) return lerp(kf[i-1][1],kf[i][1],(t-kf[i-1][0])/(kf[i][0]-kf[i-1][0]));
+  }
+  return kf[kf.length-1][1];
+}
+function lastKey(list,t,def){
+  var r=def;
+  for(var i=0;i<list.length;i++){ if(list[i][0]<=t) r=list[i]; }
+  return r;
+}
+
+/* ---------------- static scene ---------------- */
+var defs=el("defs",{},svg);
+function clip(id,x,y,w,h){ var c=el("clipPath",{id:id},defs); el("rect",{x:x,y:y,width:w,height:h},c); }
+clip("clipS",258,186,637,110); clip("clipZ",258,316,637,110);
+var grad=el("linearGradient",{id:"sky",x1:0,y1:0,x2:0,y2:1},defs);
+el("stop",{offset:"0%","stop-color":"#f3f9fb"},grad); el("stop",{offset:"100%","stop-color":"#d9eaf0"},grad);
+el("rect",{x:0,y:0,width:1280,height:720,fill:"url(#sky)"},svg);
+el("rect",{x:0,y:430,width:1280,height:30,fill:C.floor},svg);
+el("rect",{x:0,y:458,width:1280,height:262,fill:"#f7fbfc"},svg);
+
+txt(svg,24,36,"STW1 and ZSW1: a conversation every network cycle",25,C.ink,{weight:"800"});
+var capG=el("g",{},svg);
+var capL1=txt(capG,24,66,"",18,C.ink,{weight:"600"});
+var capL2=txt(capG,24,90,"",18,C.ink,{weight:"600"});
+
+/* belts */
+function belt(y,col){
+  el("rect",{x:258,y:y,width:644,height:16,rx:4,fill:C.belt},svg);
+  return el("line",{x1:250,y1:y+8,x2:910,y2:y+8,stroke:col,"stroke-width":4,"stroke-dasharray":"14 12","stroke-linecap":"round"},
+    (function(){var g=el("g",{"clip-path":"url(#clipBelt)"},svg);return g;})());
+}
+clip("clipBelt",258,200,644,260);
+var beltS=belt(272,"#f6b869"), beltZ=belt(402,"#b9a4f2");
+txt(svg,580,308,"STW1: PLC to drive",15,C.stw,{weight:"800",anchor:"middle"});
+txt(svg,580,440,"ZSW1: drive to PLC",15,C.zsw,{weight:"800",anchor:"middle"});
+
+/* PLC: a modular rack on a DIN rail. Power supply, CPU with display, digital I/O, Ethernet module. */
+var plcG=el("g",{},svg);
+el("rect",{x:26,y:146,width:228,height:288,rx:8,fill:"#9aa8b2"},plcG);          /* rail and back plate */
+function module(x,w,fill,parent){ return el("rect",{x:x,y:150,width:w,height:280,rx:6,fill:fill},parent); }
+/* power supply */
+module(30,32,"#e3e9ed",plcG);
+txt(plcG,46,172,"PS",14,C.ink,{weight:"800",anchor:"middle"});
+el("circle",{cx:46,cy:188,r:5,fill:"#4fd17f"},plcG);
+txt(plcG,46,236,"24 V",12,C.muted,{weight:"800",anchor:"middle"});
+for(var i=0;i<3;i++){ el("circle",{cx:46,cy:360+i*20,r:6,fill:"#b7c3cb",stroke:C.ink,"stroke-width":2},plcG); el("line",{x1:42,y1:360+i*20,x2:50,y2:360+i*20,stroke:C.ink,"stroke-width":2},plcG); }
+/* CPU */
+module(64,110,C.plc,plcG);
+el("rect",{x:64,y:150,width:110,height:42,rx:6,fill:C.plcD},plcG);
+txt(plcG,74,177,"CPU",16,"#e6eeff",{weight:"800"});
+el("circle",{cx:128,cy:166,r:5,fill:"#6ee59a"},plcG);
+el("circle",{cx:142,cy:166,r:5,fill:"#7a2b2f"},plcG);
+el("circle",{cx:156,cy:166,r:5,fill:"#ffd34d"},plcG);
+el("rect",{x:70,y:316,width:98,height:56,rx:6,fill:"#14202a"},plcG);
+var plcS1=txt(plcG,75,338,"",11,"#f8b55a",{font:MONO,weight:"700"});
+var plcS2=txt(plcG,75,358,"",11,"#b9a4f2",{font:MONO,weight:"700"});
+el("rect",{x:76,y:386,width:50,height:12,rx:3,fill:C.plcD},plcG);                /* memory card slot */
+el("circle",{cx:146,cy:392,r:8,fill:C.plcD,stroke:"#cfdcff","stroke-width":2},plcG);   /* mode switch */
+el("line",{x1:146,y1:392,x2:150,y2:386,stroke:"#cfdcff","stroke-width":2.5},plcG);
+txt(plcG,118,420,"STOP   RUN",8,"#cfdcff",{weight:"700",anchor:"middle"});
+/* digital I/O */
+module(176,32,"#3b4752",plcG);
+txt(plcG,192,172,"DI/DQ",9,"#e3e9ed",{weight:"800",anchor:"middle"});
+var ioLeds=[];
+for(var r=0;r<8;r++) for(var c2=0;c2<2;c2++) ioLeds.push(el("circle",{cx:184+c2*16,cy:190+r*14,r:3.5,fill:"#4fd17f",opacity:0.25},plcG));
+el("rect",{x:181,y:318,width:22,height:96,rx:3,fill:"#5d6b76"},plcG);
+for(i=0;i<6;i++) el("line",{x1:184,y1:326+i*14,x2:200,y2:326+i*14,stroke:"#aebcc5","stroke-width":2.5,"stroke-linecap":"round"},plcG);
+/* Ethernet module with the two jacks the belts plug into */
+module(210,40,"#2c3a46",plcG);
+txt(plcG,230,172,"ETH",12,"#e3e9ed",{weight:"800",anchor:"middle"});
+txt(plcG,230,188,"PROFINET",6.5,"#aebcc5",{weight:"700",anchor:"middle"});
+var linkLeds=[];
+[280,410].forEach(function(y){
+  el("rect",{x:226,y:y-12,width:24,height:24,rx:3,fill:"#14202a"},plcG);
+  el("rect",{x:231,y:y-7,width:19,height:14,rx:2,fill:"#6a7882"},plcG);
+  linkLeds.push(el("circle",{cx:230,cy:y-16,r:2.6,fill:"#ffb02e"},plcG));
+});
+el("rect",{x:250,y:268,width:8,height:24,rx:2,fill:C.ink},svg);
+el("rect",{x:250,y:398,width:8,height:24,rx:2,fill:C.ink},svg);
+
+/* Drive: control unit on top, power terminals above and below, heat sink fins, operator panel. */
+var drvG=el("g",{},svg);
+var drvBody=el("g",{transform:"translate(-10,0)"},drvG);
+["#6b4a2b","#1c2a35","#8a8f94"].forEach(function(col,k){ el("rect",{x:934+k*22,y:146,width:7,height:18,fill:col},drvBody); });
+el("rect",{x:905,y:160,width:200,height:270,rx:20,fill:C.drive},drvBody);
+el("rect",{x:905,y:160,width:200,height:30,rx:20,fill:C.driveD},drvBody);
+el("rect",{x:905,y:176,width:200,height:14,fill:C.driveD},drvBody);
+for(i=0;i<3;i++) el("circle",{cx:937+i*22,cy:178,r:5,fill:"#b7c3cb",stroke:C.ink,"stroke-width":2},drvBody);
+txt(drvBody,1000,182,"L1  L2  L3",8.5,"#d8f6f5",{weight:"700"});
+txt(drvBody,1092,182,"DRIVE",11,"#d8f6f5",{weight:"800",anchor:"end"});
+/* status LEDs of the control unit */
+var ledRun=el("circle",{cx:925,cy:202,r:4.5,fill:"#14202a"},drvBody);
+var ledBF=el("circle",{cx:957,cy:202,r:4.5,fill:"#14202a"},drvBody);
+var ledFault=el("circle",{cx:989,cy:202,r:4.5,fill:"#14202a"},drvBody);
+txt(drvBody,932,205,"RDY",8,"#e5fbfa",{weight:"800"});
+txt(drvBody,964,205,"BF",8,"#e5fbfa",{weight:"800"});
+txt(drvBody,996,205,"SF",8,"#e5fbfa",{weight:"800"});
+/* operator panel */
+el("rect",{x:917,y:316,width:176,height:72,rx:9,fill:"#e9f1f3"},drvBody);
+el("rect",{x:924,y:322,width:112,height:60,rx:5,fill:"#14202a"},drvBody);
+var drvS1=txt(drvBody,929,338,"",12,"#b9a4f2",{font:MONO,weight:"700"});
+var drvS2=txt(drvBody,929,354,"",12,"#f8b55a",{font:MONO,weight:"700"});
+var drvS3=txt(drvBody,929,372,"",12,"#6ee59a",{font:MONO,weight:"700"});
+[[1052,337],[1076,337],[1052,364],[1076,364]].forEach(function(b,k){
+  el("circle",{cx:b[0],cy:b[1],r:9,fill:"#c3d0d6",stroke:C.ink,"stroke-width":2},drvBody);
+  txt(drvBody,b[0],b[1]+4,["OK","\u25B2","\u25BC","H/A"][k],k===3?7:9,C.ink,{weight:"800",anchor:"middle"});
+});
+/* PROFINET jacks on the drive's left edge, where the belts end */
+[280,410].forEach(function(y){
+  el("rect",{x:905,y:y-12,width:16,height:24,rx:3,fill:"#14202a"},drvBody);
+  el("rect",{x:905,y:y-7,width:12,height:14,rx:2,fill:"#6a7882"},drvBody);
+});
+/* output terminals and heat sink */
+el("rect",{x:905,y:396,width:200,height:34,rx:0,fill:C.driveD},drvBody);
+for(i=0;i<3;i++){ el("circle",{cx:937+i*22,cy:410,r:5,fill:"#b7c3cb",stroke:C.ink,"stroke-width":2},drvBody); txt(drvBody,937+i*22,426,["U","V","W"][i],9,"#d8f6f5",{weight:"800",anchor:"middle"}); }
+for(i=0;i<7;i++) el("rect",{x:1022+i*10,y:402,width:5,height:24,rx:2.5,fill:"#085d5b"},drvBody);
+var drvTint=el("rect",{x:905,y:160,width:200,height:270,rx:20,fill:C.alarm,opacity:0},drvBody);
+var siren=el("g",{transform:"translate(-10,0)"},drvG);
+el("rect",{x:1068,y:150,width:26,height:10,rx:3,fill:C.ink},siren);
+var sirenLamp=el("path",{d:"M1071 150 a10 10 0 0 1 20 0 z",fill:"#7a2b2f"},siren);
+el("rect",{x:1069,y:156,width:24,height:6,fill:C.ink},siren);
+var smoke=[];
+for(i=0;i<5;i++) smoke.push(el("circle",{cx:0,cy:0,r:10,fill:"#8c99a2",opacity:0},svg));
+
+/* motor */
+["#6b4a2b","#1c2a35","#8a8f94"].forEach(function(col,k){ el("rect",{x:1095,y:403+k*6,width:26,height:4,rx:2,fill:col},svg); });
+var motG=el("g",{},svg);
+el("rect",{x:1119,y:336,width:84,height:86,rx:10,fill:"#8795a1"},motG);
+for(i=0;i<5;i++) el("rect",{x:1128+i*14,y:342,width:6,height:74,rx:3,fill:"#6d7b87"},motG);
+el("rect",{x:1132,y:322,width:34,height:16,rx:3,fill:"#5d6b76"},motG);          /* terminal box */
+el("rect",{x:1112,y:416,width:98,height:14,rx:4,fill:C.ink},motG);
+var fw=el("g",{},motG);
+el("circle",{cx:0,cy:0,r:32,fill:"#f2f6f8",stroke:C.ink,"stroke-width":4},fw);
+for(i=0;i<4;i++){ el("rect",{x:-3,y:-28,width:6,height:56,rx:3,fill:"#9fb0bb",transform:"rotate("+(i*45)+")"},fw); }
+el("circle",{cx:0,cy:-21,r:7,fill:"#ee8a14"},fw);
+el("circle",{cx:0,cy:0,r:6,fill:C.ink},fw);
+fw.setAttribute("transform","translate(1233,379)");
+var bolt=el("polygon",{points:"1160,310 1148,340 1160,340 1152,366 1178,330 1164,330 1172,310",fill:"#ffd34d",stroke:C.alarm,"stroke-width":3,opacity:0},svg);
+
+/* faces */
+function makeFace(parent,cx,cy,k){
+  var f={cx:cx,cy:cy};
+  f.g=el("g",{transform:"translate("+cx+","+cy+") scale("+k+") translate("+(-cx)+","+(-cy)+")"},parent);
+  f.eL=el("ellipse",{cx:cx-30,cy:cy,rx:16,ry:18,fill:"#fff"},f.g);
+  f.eR=el("ellipse",{cx:cx+30,cy:cy,rx:16,ry:18,fill:"#fff"},f.g);
+  f.pL=el("circle",{cx:cx-28,cy:cy+2,r:7,fill:C.ink},f.g);
+  f.pR=el("circle",{cx:cx+32,cy:cy+2,r:7,fill:C.ink},f.g);
+  f.bL=el("line",{x1:0,y1:0,x2:0,y2:0,stroke:C.ink,"stroke-width":5,"stroke-linecap":"round"},f.g);
+  f.bR=el("line",{x1:0,y1:0,x2:0,y2:0,stroke:C.ink,"stroke-width":5,"stroke-linecap":"round"},f.g);
+  f.m=el("path",{d:"",fill:"none",stroke:C.ink,"stroke-width":5,"stroke-linecap":"round"},f.g);
+  f.o=el("ellipse",{cx:cx,cy:cy+48,rx:12,ry:16,fill:C.ink,opacity:0},f.g);
+  f.cL=el("circle",{cx:cx-52,cy:cy+32,r:8,fill:"#ff9aa8",opacity:.5},f.g);
+  f.cR=el("circle",{cx:cx+52,cy:cy+32,r:8,fill:"#ff9aa8",opacity:.5},f.g);
+  return f;
+}
+function setFace(f,mood,t,lookX){
+  var cx=f.cx,cy=f.cy;
+  var blink=(t%3.4)>3.28;
+  var ry=blink?2:(mood==="alarm"?22:18);
+  f.eL.setAttribute("ry",ry); f.eR.setAttribute("ry",ry);
+  var lx=lookX||0, pr=mood==="alarm"?4:7;
+  f.pL.setAttribute("cx",cx-30+lx); f.pR.setAttribute("cx",cx+30+lx);
+  f.pL.setAttribute("cy",cy+(mood==="think"?-5:2)); f.pR.setAttribute("cy",cy+(mood==="think"?-5:2));
+  f.pL.setAttribute("r",pr); f.pR.setAttribute("r",pr);
+  f.pL.setAttribute("opacity",blink?0:1); f.pR.setAttribute("opacity",blink?0:1);
+  var d="",o=0,b;
+  if(mood==="happy"){ d="M"+(cx-24)+" "+(cy+36)+" Q"+cx+" "+(cy+62)+" "+(cx+24)+" "+(cy+36); b=[-46,-30,-16,-32,16,-32,46,-30]; }
+  else if(mood==="think"){ d="M"+(cx-14)+" "+(cy+44)+" L"+(cx+14)+" "+(cy+42); b=[-46,-32,-16,-40,16,-30,46,-30]; }
+  else if(mood==="alarm"){ d=""; o=1; b=[-46,-40,-16,-30,16,-30,46,-40]; }
+  else { d="M"+(cx-22)+" "+(cy+48)+" Q"+(cx-11)+" "+(cy+36)+" "+cx+" "+(cy+48)+" T"+(cx+22)+" "+(cy+48); b=[-46,-24,-16,-36,16,-36,46,-24]; }
+  f.m.setAttribute("d",d); f.o.setAttribute("opacity",o);
+  f.bL.setAttribute("x1",cx+b[0]); f.bL.setAttribute("y1",cy+b[1]); f.bL.setAttribute("x2",cx+b[2]); f.bL.setAttribute("y2",cy+b[3]);
+  f.bR.setAttribute("x1",cx+b[4]); f.bR.setAttribute("y1",cy+b[5]); f.bR.setAttribute("x2",cx+b[6]); f.bR.setAttribute("y2",cy+b[7]);
+}
+var plcFace=makeFace(plcG,119,246,0.82), drvFace=makeFace(drvBody,1005,248,1);
+
+/* bubbles */
+function makeBubble(){
+  var g=el("g",{opacity:0},svg);
+  var r=el("rect",{x:0,y:0,width:10,height:34,rx:14,fill:"#fff",stroke:C.ink,"stroke-width":3},g);
+  var tail=el("path",{d:"",fill:"#fff",stroke:C.ink,"stroke-width":3,"stroke-linejoin":"round"},g);
+  var cover=el("rect",{x:0,y:0,width:0,height:6,fill:"#fff"},g);
+  var t=txt(g,0,22,"",16,C.ink,{weight:"700",anchor:"middle"});
+  return {g:g,r:r,t:t,tail:tail,cover:cover};
+}
+var bub={plc:makeBubble(),drv:makeBubble()};
+function showBubble(b,cx,s,op){
+  var w=s.length*8.6+30, x=clamp(cx-w/2,10,1270-w), y=108;
+  b.t.textContent=s; b.t.setAttribute("x",x+w/2); b.t.setAttribute("y",y+22);
+  b.r.setAttribute("x",x); b.r.setAttribute("y",y); b.r.setAttribute("width",w);
+  b.tail.setAttribute("d","M"+(cx-9)+" "+(y+34)+" L"+cx+" "+(y+48)+" L"+(cx+9)+" "+(y+34));
+  b.cover.setAttribute("x",cx-8); b.cover.setAttribute("y",y+31); b.cover.setAttribute("width",16);
+  b.g.setAttribute("opacity",op);
+}
+
+/* bit panels */
+var NAMES={
+ S:{0:"ON / OFF1",1:"OFF2",2:"OFF3",3:"Operation enable",4:"RFG enable",5:"RFG continue",6:"Setpoint enable",7:"Acknowledge fault",10:"Control by PLC"},
+ Z:{0:"Ready to switch on",1:"Ready",2:"Operation enabled",3:"Fault present",4:"OFF2 not active",5:"OFF3 not active",9:"not named here"}
+};
+var PANEL={};
+function buildPanel(key,x0,title,col){
+  var P={key:key,x0:x0,col:col,tiles:[],labels:[]};
+  var g=el("g",{},svg);
+  el("rect",{x:x0,y:468,width:590,height:230,rx:16,fill:"#fff",stroke:col,"stroke-width":4},g);
+  txt(g,x0+16,496,title,18,col,{weight:"800"});
+  P.hex=txt(g,x0+574,498,"0000",30,C.ink,{weight:"800",anchor:"end",font:MONO});
+  for(var c=0;c<16;c++){
+    var bit=15-c, cx=x0+30+c*35.4;
+    txt(g,cx,520,String(bit),11,C.muted,{anchor:"middle",weight:"700"});
+    var tg=el("g",{},g);
+    var rect=el("rect",{x:-15.5,y:-17,width:31,height:34,rx:7},tg);
+    var ring=el("rect",{x:-18,y:-20,width:36,height:40,rx:9,fill:"none",stroke:"#ffc928","stroke-width":4,opacity:0},tg);
+    var num=txt(tg,0,7,"0",19,C.ink,{anchor:"middle",weight:"800"});
+    tg.setAttribute("transform","translate("+cx+",545)");
+    P.tiles.push({bit:bit,cx:cx,g:tg,rect:rect,ring:ring,num:num});
+    var nm=NAMES[key][bit];
+    if(nm){
+      var lt=el("text",{x:0,y:0,"font-size":12.5,"font-weight":"700","font-family":"","font-style":(nm==="not named here"?"italic":"normal"),transform:"translate("+(cx-5)+",576) rotate(90)"},g);
+      lt.textContent=nm; P.labels.push({bit:bit,t:lt});
+    }
+  }
+  PANEL[key]=P; return P;
+}
+buildPanel("Z",24,"ZSW1 as the PLC reads it",C.zsw);
+buildPanel("S",666,"STW1 as the drive reads it",C.stw);
+
+/* trains */
+var TW=368, TP=23;
+function makeTrain(col,lbl){
+  var g=el("g",{},svg);
+  var body=el("g",{},g);
+  var tiles=[];
+  for(var c=0;c<16;c++){
+    var r=el("rect",{x:c*TP,y:0,width:21,height:30,rx:5,stroke:C.ink,"stroke-width":1.5},body);
+    var n=txt(body,c*TP+10.5,21,"0",15,C.ink,{anchor:"middle",weight:"800"});
+    tiles.push({r:r,n:n});
+  }
+  for(var k=0;k<4;k++) el("circle",{cx:46+k*92,cy:36,r:6,fill:C.ink},body);
+  var flag=el("g",{},g);
+  var fr=el("rect",{x:-62,y:-38,width:124,height:28,rx:9,fill:col},flag);
+  el("path",{d:"M-8 -10 L0 -2 L8 -10",fill:col},flag);
+  var ft=txt(flag,0,-18,"",15,"#fff",{anchor:"middle",weight:"800"});
+  return {g:g,tiles:tiles,flag:flag,ft:ft,col:col,lbl:lbl};
+}
+var trS=makeTrain(C.stw,"STW1"), trZ=makeTrain(C.zsw,"ZSW1");
+trS.g.setAttribute("clip-path","url(#clipS)"); trZ.g.setAttribute("clip-path","url(#clipZ)");
+var trSwrap=el("g",{"clip-path":"url(#clipS)"},svg); trSwrap.appendChild(trS.g); trS.g.removeAttribute("clip-path");
+var trZwrap=el("g",{"clip-path":"url(#clipZ)"},svg); trZwrap.appendChild(trZ.g); trZ.g.removeAttribute("clip-path");
+function setTrain(tr,w,xl,ytiles,visible){
+  tr.g.setAttribute("opacity",visible?1:0);
+  if(!visible) return;
+  for(var c=0;c<16;c++){
+    var bit=15-c, on=(w>>bit)&1;
+    tr.tiles[c].r.setAttribute("fill",on?tr.col:"#f1f5f7");
+    tr.tiles[c].n.textContent=on?"1":"0";
+    tr.tiles[c].n.setAttribute("fill",on?"#fff":C.muted);
+  }
+  tr.g.setAttribute("transform","translate("+xl+","+ytiles+")");
+  tr.ft.textContent=tr.lbl+" = "+hex(w);
+  tr.flag.setAttribute("transform","translate("+(TW/2)+",0)");
+}
+
+/* sparkles */
+var sparks=[]; for(i=0;i<9;i++) sparks.push(el("circle",{cx:0,cy:0,r:5,fill:"#ffc928",opacity:0},svg));
+function showSparks(cx,cy,age,col){
+  for(var i=0;i<sparks.length;i++){
+    if(age<0||age>0.7){ sparks[i].setAttribute("opacity",0); continue; }
+    var a=i/sparks.length*Math.PI*2, r=14+age*80;
+    sparks[i].setAttribute("cx",cx+Math.cos(a)*r); sparks[i].setAttribute("cy",cy+Math.sin(a)*r);
+    sparks[i].setAttribute("opacity",1-age/0.7); sparks[i].setAttribute("fill",col);
+    sparks[i].setAttribute("r",6-age*5);
+  }
+}
+
+/* ---------------- render ---------------- */
+var lastCap=-1;
+function wrap(s,n){
+  if(s.length<=n) return [s,""];
+  var cut=s.lastIndexOf(" ",n); if(cut<0) cut=n;
+  return [s.slice(0,cut),s.slice(cut+1)];
+}
+function panelWord(s,key,t){
+  var w=key==="S"?s.stw0:s.zsw0;
+  s.msgs.forEach(function(m){ if(m.d===key && m.t1<=t) w=m.w; });
+  return w;
+}
+function prevWord(s,key,idx){
+  var w=key==="S"?s.stw0:s.zsw0;
+  for(var i=0;i<idx;i++){ if(s.msgs[i].d===key) w=s.msgs[i].w; }
+  return w;
+}
+function render(t){
+  var s=SC[cur];
+  t=clamp(t,0,s.dur);
+  /* caption */
+  var ck=lastKey(s.caps,t,s.caps[0]);
+  var parts=wrap(ck[1],112);
+  capL1.textContent=parts[0]; capL2.textContent=parts[1];
+  capG.setAttribute("opacity",clamp((t-ck[0])/0.3,0.15,1));
+  /* belts */
+  beltS.setAttribute("stroke-dashoffset",(-t*70)%26);
+  beltZ.setAttribute("stroke-dashoffset",(t*70)%26);
+  /* trains and events */
+  var shownS=false,shownZ=false;
+  var lastArr=null;
+  var plcOut=hex(s.stw0), plcIn=hex(s.zsw0), drvOut=hex(s.zsw0), drvIn=hex(s.stw0);
+  s.msgs.forEach(function(m,idx){
+    var p=(t-m.t0)/(m.t1-m.t0);
+    if(m.d==="S"){
+      if(t>=m.t0) plcOut=hex(m.w);
+      if(t>=m.t1) drvIn=hex(m.w);
+      if(p>0&&p<1){ setTrain(trS,m.w,lerp(258-TW,895,p),232,true); shownS=true; }
+    } else {
+      if(t>=m.t0) drvOut=hex(m.w);
+      if(t>=m.t1) plcIn=hex(m.w);
+      if(p>0&&p<1){ setTrain(trZ,m.w,lerp(895,258-TW,p),362,true); shownZ=true; }
+    }
+    if(t>=m.t1) lastArr={m:m,idx:idx};
+  });
+  if(!shownS) trS.g.setAttribute("opacity",0);
+  if(!shownZ) trZ.g.setAttribute("opacity",0);
+  plcS1.textContent="STW1 out "+plcOut; plcS2.textContent="ZSW1 in  "+plcIn;
+  drvS1.textContent="ZSW1 out "+drvOut; drvS2.textContent="STW1 in  "+drvIn;
+  drvS3.textContent="freq "+(speedAt(s.speed,t)/9*50).toFixed(1).padStart(4," ")+" Hz";
+  for(var q=0;q<ioLeds.length;q++) ioLeds[q].setAttribute("opacity",((q*7+Math.floor(t*2.5))%5===0)?1:0.25);
+  linkLeds.forEach(function(l,k){ l.setAttribute("opacity",Math.sin(t*9+k*2)>-0.2?1:0.25); });
+  /* panels */
+  ["Z","S"].forEach(function(k){
+    var P=PANEL[k], w=panelWord(s,k,t);
+    P.hex.textContent=hex(w);
+    var arr=null,aidx=-1;
+    s.msgs.forEach(function(m,idx){ if(m.d===k && m.t1<=t){ arr=m; aidx=idx; } });
+    var changed=0, age=99;
+    if(arr){ changed=arr.w^prevWord(s,k,aidx); age=t-arr.t1; }
+    P.tiles.forEach(function(T){
+      var on=(w>>T.bit)&1, ch=(changed>>T.bit)&1;
+      T.rect.setAttribute("fill",on?P.col:"#eef3f6");
+      T.rect.setAttribute("stroke",on?C.ink:"#b4c4cd");
+      T.rect.setAttribute("stroke-width",on?2:1.5);
+      T.num.textContent=on?"1":"0";
+      T.num.setAttribute("fill",on?"#fff":C.muted);
+      var sc=1, ro=0;
+      if(ch && age<2.4){ ro=clamp(1-(age-1.2)/1.2,0,1); if(age<0.5) sc=1+0.22*Math.sin(Math.PI*age/0.5); }
+      T.ring.setAttribute("opacity",ro);
+      var fz=0;
+      s.focus.forEach(function(f){ if(f.p===k&&f.bit===T.bit&&t>=f.t0&&t<=f.t1){ fz=1; sc=1.18+0.1*Math.sin((t-f.t0)*8); T.ring.setAttribute("opacity",1); T.ring.setAttribute("stroke",C.alarm);} });
+      if(!fz) T.ring.setAttribute("stroke","#ffc928");
+      T.g.setAttribute("transform","translate("+T.cx+",545) scale("+sc+")");
+    });
+    P.labels.forEach(function(L){
+      var on=(w>>L.bit)&1;
+      L.t.setAttribute("fill",on?C.ink:"#7d8f9b");
+      L.t.setAttribute("font-weight",on?"800":"600");
+    });
+  });
+  /* sparkles at the receiver */
+  var sp=null;
+  s.msgs.forEach(function(m){ if(t>=m.t1&&t-m.t1<0.7) sp=m; });
+  if(sp){ if(sp.d==="S") showSparks(920,300,t-sp.t1,C.stw); else showSparks(262,410,t-sp.t1,C.zsw); } else showSparks(0,0,-1,"#fff");
+  /* moods */
+  var pm=lastKey(s.plc,t,s.plc[0])[1], dm=lastKey(s.drv,t,s.drv[0])[1];
+  var faultOn=false; s.fault.forEach(function(f){ if(t>=f[0]&&t<f[1]) faultOn=true; });
+  var lookP=0,lookD=0;
+  if(shownZ) lookP=-4; if(shownS) lookD=4;
+  setFace(plcFace,pm,t,lookP); setFace(drvFace,dm,t,lookD);
+  /* fault effects */
+  var shake=faultOn?Math.sin(t*60)*3:0;
+  drvG.setAttribute("transform","translate("+shake+",0)");
+  drvTint.setAttribute("opacity",faultOn?0.28+0.12*Math.sin(t*12):0);
+  ledFault.setAttribute("fill",faultOn?C.alarm:"#14202a");
+  var motorRun=speedAt(s.speed,t)>0.3;
+  ledRun.setAttribute("fill",faultOn?"#14202a":"#6ee59a");
+  sirenLamp.setAttribute("fill",faultOn?(Math.sin(t*14)>0?"#ff5258":"#8f2b30"):"#7a2b2f");
+  bolt.setAttribute("opacity",faultOn?(Math.sin(t*14)>-0.3?1:0.2):0);
+  for(var i=0;i<smoke.length;i++){
+    if(!faultOn){ smoke[i].setAttribute("opacity",0); continue; }
+    var ph=((t*0.7+i/smoke.length)%1);
+    smoke[i].setAttribute("cx",990+Math.sin(ph*6+i)*18+i*8);
+    smoke[i].setAttribute("cy",150-ph*70);
+    smoke[i].setAttribute("r",8+ph*16);
+    smoke[i].setAttribute("opacity",0.65*(1-ph));
+  }
+  /* motor */
+  var arr=angleCache[cur], ai=Math.min(arr.length-1,Math.floor(t*120));
+  fw.setAttribute("transform","translate(1233,379) rotate("+(arr[ai]*57.2958)+")");
+  /* bubbles */
+  var shown={plc:false,drv:false};
+  s.bubbles.forEach(function(b){
+    if(t>=b.t0&&t<=b.t1){
+      var op=clamp(Math.min((t-b.t0)/0.2,(b.t1-t)/0.2),0,1);
+      showBubble(bub[b.w],b.w==="plc"?120:980,b.s,op); shown[b.w]=true;
+    }
+  });
+  if(!shown.plc) bub.plc.g.setAttribute("opacity",0);
+  if(!shown.drv) bub.drv.g.setAttribute("opacity",0);
+}
+
+/* ---------------- controls ---------------- */
+var t=0,playing=false,spd=1,lastTs=0;
+var $=function(id){return document.getElementById(id);};
+var playBtn=$("play"),scrub=$("scrub"),clock=$("clock");
+function setPlaying(p){ playing=p; playBtn.textContent=p?"Pause":(t>=SC[cur].dur-0.01?"Replay":"Play"); }
+function loadScenario(k,autoplay){
+  cur=k; if(!angleCache[k]) buildAngles(k);
+  $("scA").setAttribute("aria-pressed",k==="A"); $("scB").setAttribute("aria-pressed",k==="B");
+  scrub.max=SC[k].dur; t=0; scrub.value=0; render(0); setPlaying(!!autoplay);
+}
+function frame(ts){
+  var dt=(ts-lastTs)/1000; lastTs=ts; if(dt>0.1) dt=0.1;
+  if(playing){
+    t+=dt*spd;
+    if(t>=SC[cur].dur){ t=SC[cur].dur; setPlaying(false); }
+    scrub.value=t;
+  }
+  render(t);
+  clock.textContent=t.toFixed(1)+" s";
+  requestAnimationFrame(frame);
+}
+playBtn.addEventListener("click",function(){
+  if(!playing && t>=SC[cur].dur-0.01){ t=0; }
+  setPlaying(!playing);
+});
+$("restart").addEventListener("click",function(){ t=0; scrub.value=0; setPlaying(true); });
+$("scA").addEventListener("click",function(){ loadScenario("A",true); });
+$("scB").addEventListener("click",function(){ loadScenario("B",true); });
+$("spd").addEventListener("change",function(e){ spd=parseFloat(e.target.value); });
+scrub.addEventListener("input",function(){ t=parseFloat(scrub.value); setPlaying(false); });
+
+var qs=location.search;
+var capture=/capture/.test(qs);
+if(capture) document.body.classList.add("capture");
+var embed=/embed/.test(qs)||window.name==="embed";
+if(embed){
+  document.body.classList.add("embed");
+  /* inside a slide deck: hand navigation keys to the deck so the arrow keys keep working */
+  window.addEventListener("keydown",function(e){
+    var tg=e.target&&e.target.tagName;
+    var nav=["ArrowRight","ArrowLeft","PageDown","PageUp","Home","End","Escape","f","F","n","N","o","O"];
+    var ok=nav.indexOf(e.key)>=0 && tg!=="INPUT" && tg!=="SELECT";
+    if(e.key===" " && tg!=="BUTTON" && tg!=="INPUT" && tg!=="SELECT") ok=true;
+    if(ok){ e.preventDefault(); parent.postMessage({deckKey:e.key},"*"); }
+  });
+}
+window.seek=function(k,tt){ if(k!==cur){ cur=k; if(!angleCache[k]) buildAngles(k); } t=tt; render(tt); return true; };
+window.__scenarioDur=function(k){ return SC[k].dur; };
+var reduce=window.matchMedia&&window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+buildAngles("A"); buildAngles("B");
+var m=/scenario=([AB])/.exec(qs);
+loadScenario(m?m[1]:"A", !capture && !reduce);
+window.__ready=true;
+if(!capture) requestAnimationFrame(function(ts){ lastTs=ts; frame(ts); });
+})();
+</script>
+</body>
+</html>

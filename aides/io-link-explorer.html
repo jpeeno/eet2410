@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IO-Link Explorer</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --ground:#EDEFEE; --panel:#FAFBFA; --ink:#14181D; --soft:#5A646B;
+    --rule:#C6CFD2; --rule-soft:#DFE5E6;
+    --live:#C87A00; --live-soft:#F6E6C8; --dead:#98A2A8;
+    --fault:#8A2F26; --fault-soft:#F2E6E3; --good:#2F7D32; --good-soft:#E3F1E4;
+    --shadow:0 1px 0 rgba(20,24,29,.05), 0 8px 24px -18px rgba(20,24,29,.5);
+    color-scheme:light;
+  }
+  @media (prefers-color-scheme: dark){
+    :root:not([data-theme="light"]){
+      --ground:#14181A; --panel:#1C2124; --ink:#E7ECEC; --soft:#98A3A8; --rule:#394246; --rule-soft:#2A3134;
+      --live:#F0A63A; --live-soft:#3A2C12; --dead:#5C666B; --fault:#E08C82; --fault-soft:#3A2320; --good:#6FBF73; --good-soft:#1F3321;
+      --shadow:0 1px 0 rgba(0,0,0,.3), 0 8px 24px -18px #000; color-scheme:dark;
+    }
+  }
+  :root[data-theme="dark"]{
+    --ground:#14181A; --panel:#1C2124; --ink:#E7ECEC; --soft:#98A3A8; --rule:#394246; --rule-soft:#2A3134;
+    --live:#F0A63A; --live-soft:#3A2C12; --dead:#5C666B; --fault:#E08C82; --fault-soft:#3A2320; --good:#6FBF73; --good-soft:#1F3321;
+    --shadow:0 1px 0 rgba(0,0,0,.3), 0 8px 24px -18px #000; color-scheme:dark;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--ground);color:var(--ink);padding-inline:16px;font:400 15px/1.55 "IBM Plex Sans",system-ui,-apple-system,sans-serif}
+  .wrap{max-width:1040px;margin:0 auto;padding-block:1.75rem 3rem}
+  .eyebrow{font:600 .8rem "Barlow Semi Condensed",system-ui,sans-serif;letter-spacing:.14em;text-transform:uppercase;color:var(--soft);margin:0 0 .35rem}
+  h1{font:700 2.5rem/1.05 "Barlow Semi Condensed",system-ui,sans-serif;margin:0 0 .6rem}
+  h2{font:600 1.2rem/1.15 "Barlow Semi Condensed",system-ui,sans-serif;margin:0 0 .5rem}
+  .lede{max-width:66ch;color:var(--soft);margin:0 0 1.4rem}
+  button,select,input{font:500 .92rem "IBM Plex Sans",system-ui,sans-serif}
+  button{cursor:pointer;background:var(--panel);color:var(--ink);border:1.5px solid var(--rule);border-radius:3px;padding:.45rem .85rem}
+  button:hover:not(:disabled){border-color:var(--live)}
+  button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--live);outline-offset:2px}
+  button.sel{border-color:var(--live);background:var(--live-soft)}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  select,input[type=number]{background:var(--panel);color:var(--ink);border:1.5px solid var(--rule);border-radius:3px;padding:.3rem .4rem}
+  .card{background:var(--panel);border:1px solid var(--rule);border-radius:4px;padding:1.1rem;box-shadow:var(--shadow);margin-bottom:1rem}
+  .ports{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.7rem}
+  @media (max-width:760px){.ports{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  .port{border:1.5px solid var(--rule);border-radius:4px;padding:.7rem;background:var(--panel);cursor:pointer;text-align:left;font-weight:400}
+  .port.sel{border-color:var(--live);background:var(--live-soft)}
+  .port b{display:block;font:600 .75rem "Barlow Semi Condensed",sans-serif;letter-spacing:.1em;text-transform:uppercase;color:var(--soft)}
+  .badge{display:inline-block;font:600 .7rem "IBM Plex Mono",monospace;padding:.05rem .4rem;border-radius:3px;border:1px solid var(--rule)}
+  .badge.io{background:var(--good-soft);border-color:var(--good);color:var(--good)}
+  .badge.sio{background:var(--live-soft);border-color:var(--live)}
+  .badge.warn{background:var(--fault-soft);border-color:var(--fault);color:var(--fault)}
+  .two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:1rem}
+  @media (max-width:760px){.two{grid-template-columns:1fr}}
+  table{border-collapse:collapse;width:100%;font-size:.9rem}
+  td,th{padding:.35rem .5rem;border-bottom:1px solid var(--rule-soft);text-align:left}
+  th{font:600 .72rem "Barlow Semi Condensed",sans-serif;letter-spacing:.1em;text-transform:uppercase;color:var(--soft)}
+  .mono{font-family:"IBM Plex Mono",monospace}
+  .row{display:flex;flex-wrap:wrap;gap:.6rem;align-items:center;margin:.5rem 0}
+  .note{border-left:4px solid var(--live);background:var(--live-soft);padding:.6rem .8rem;border-radius:0 3px 3px 0;margin:.7rem 0;font-size:.92rem}
+  .note.bad{border-color:var(--fault);background:var(--fault-soft)}
+  .big{font:700 1.8rem "Barlow Semi Condensed",sans-serif}
+  ul{margin:.3rem 0;padding-left:1.2rem} li{margin:.15rem 0}
+  label{color:var(--soft);font-size:.88rem}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <p class="eyebrow">EET 2410 · Session 12</p>
+  <h1>IO-Link Explorer</h1>
+  <p class="lede">A four-port IO-Link master with a device on each port. Select a port, switch it between standard I/O and IO-Link, and see what the controller can read. Break a device, then replace it with and without data storage.</p>
+
+  <div class="card">
+    <h2>Master ports</h2>
+    <div class="ports" id="ports"></div>
+    <div class="row">
+      <label><input type="checkbox" id="ds" checked> Master has data storage (IO-Link 1.1)</label>
+    </div>
+  </div>
+
+  <div class="two">
+    <div class="card" id="left"></div>
+    <div class="card" id="right"></div>
+  </div>
+  <div class="card">
+    <h2>Wiring summary</h2>
+    <p class="mono" id="wires" style="margin:.2rem 0"></p>
+  </div>
+</div>
+<script>
+(function(){
+const $=id=>document.getElementById(id);
+const TYPES={
+  photo:{name:'Photoelectric sensor',io:true,params:{'Switching distance (mm)':300,'Output polarity':'PNP','Light/dark operate':'Light'},
+    pd:s=>({label:'Part present',val:s.part?'1':'0'+''}),events:['Lens contaminated','Short circuit on C/Q']},
+  press:{name:'Pressure transmitter',io:true,params:{'Range (bar)':10,'Damping (ms)':50,'Unit':'bar'},
+    pd:s=>({label:'Pressure',val:(4.2+(s.t%7)*.1).toFixed(2)+' bar'}),events:['Overpressure','Sensor temperature high']},
+  valve:{name:'Valve manifold',io:true,params:{'Valve count':8,'Fail state':'Closed','Pulse mode':'Off'},
+    pd:s=>({label:'Outputs (8 bits)',val:'0b'+((s.t*37)%256).toString(2).padStart(8,'0')}),events:['Coil 3 open circuit','Supply low']},
+  limit:{name:'Plain limit switch',io:false,params:{},pd:s=>({label:'Contact',val:s.part?'1':'0'}),events:[]}
+};
+const ports=[0,1,2,3].map(i=>({i,type:['photo','press','valve','limit'][i],mode:i===3?'SIO':'IO-Link',params:null,events:[],t:i,part:false,stored:null,factory:false}));
+ports.forEach(p=>{p.params=Object.assign({},TYPES[p.type].params);p.stored=Object.assign({},p.params)});
+let cur=0;
+function draw(){
+  $('ports').innerHTML=ports.map(p=>{
+    const T=TYPES[p.type];
+    return `<button class="port ${p.i===cur?'sel':''}" data-i="${p.i}"><b>Port ${p.i+1}</b>${T.name}<br><span class="badge ${p.mode==='IO-Link'?'io':'sio'}">${p.mode}</span>${p.events.length?' <span class="badge warn">'+p.events.length+' event</span>':''}</button>`}).join('');
+  document.querySelectorAll('.port').forEach(b=>b.onclick=()=>{cur=+b.dataset.i;draw()});
+  const p=ports[cur],T=TYPES[p.type];
+  const iol=p.mode==='IO-Link'&&T.io;
+  let L=`<h2>Port ${p.i+1}: ${T.name}</h2>
+    <div class="row"><label>Port mode</label>
+      <button data-m="SIO" class="${p.mode==='SIO'?'sel':''}">SIO</button>
+      <button data-m="IO-Link" class="${p.mode==='IO-Link'?'sel':''}" ${T.io?'':'disabled title="This device has no IO-Link interface"'}>IO-Link</button></div>
+    <h2 style="margin-top:1rem">What the controller sees</h2>`;
+  if(iol){const d=T.pd(p);L+=`<p class="big" id="pd">${d.val}</p><p style="color:var(--soft);margin:0">${d.label} (process data, every cycle)</p>`}
+  else{L+=`<p class="big">${p.part?'1':'0'}</p><p style="color:var(--soft);margin:0">One bit, as from any discrete input. Parameters, events, and measured values are not available.</p>`}
+  if(p.type==='photo'||p.type==='limit')L+=`<div class="row"><button id="part">${p.part?'Remove part':'Place part'}</button></div>`;
+  L+=`<h2 style="margin-top:1rem">Events</h2>`;
+  if(!iol)L+=`<p style="color:var(--soft);margin:0">None. A discrete device cannot report them.</p>`;
+  else{
+    L+=p.events.length?`<ul>${p.events.map(e=>'<li>'+e+'</li>').join('')}</ul>`:`<p style="color:var(--soft);margin:0">No events.</p>`;
+    L+=`<div class="row">${T.events.map((e,k)=>`<button data-ev="${k}">Inject: ${e}</button>`).join('')}<button id="clr">Clear events</button></div>`;
+  }
+  $('left').innerHTML=L;
+  let R=`<h2>Parameters (service data)</h2>`;
+  if(!iol)R+=`<p style="color:var(--soft)">Not available. A discrete sensor is set with a screwdriver or a teach button on the device.</p>`;
+  else{
+    R+=`<table><tr><th>Parameter</th><th>Value</th></tr>`+Object.keys(p.params).map(k=>`<tr><td>${k}</td><td>${typeof p.params[k]==='number'?`<input type="number" data-k="${k}" value="${p.params[k]}" style="width:6rem">`:p.params[k]}</td></tr>`).join('')+`</table>`;
+    R+=`<p class="mono" style="font-size:.8rem;color:var(--soft)">Names and ranges come from the device's IODD file.</p>`;
+    R+=`<h2 style="margin-top:1rem">Replace a failed device</h2>
+      <div class="row"><button id="rep">Replace with same model</button></div>`;
+    if(p.factory)R+=`<div class="note bad">New device is running factory defaults. Someone has to set every parameter by hand${Object.keys(p.params).some(k=>p.params[k]!==p.stored[k])?', and the old settings are gone':''}.</div>`;
+    else if(p.restored)R+=`<div class="note">The master downloaded the stored parameters to the new device when it powered up. No one touched it.</div>`;
+    else R+=`<div class="note">Change a parameter, then replace the device. With data storage on, the master restores the change.</div>`;
+  }
+  $('right').innerHTML=R;
+  document.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>{p.mode=b.dataset.m;draw()});
+  if($('part'))$('part').onclick=()=>{p.part=!p.part;draw()};
+  document.querySelectorAll('[data-ev]').forEach(b=>b.onclick=()=>{p.events.push(T.events[+b.dataset.ev]);draw()});
+  if($('clr'))$('clr').onclick=()=>{p.events=[];draw()};
+  document.querySelectorAll('input[data-k]').forEach(i=>i.onchange=()=>{p.params[i.dataset.k]=+i.value;p.stored=Object.assign({},p.params);p.factory=false;p.restored=false;draw()});
+  if($('rep'))$('rep').onclick=()=>{
+    if($('ds').checked){p.params=Object.assign({},p.stored);p.factory=false;p.restored=true}
+    else{p.params=Object.assign({},TYPES[p.type].params);p.factory=true;p.restored=false}
+    p.events=[];draw()};
+  const n=ports.length,io=ports.filter(q=>q.mode==='IO-Link'&&TYPES[q.type].io).length;
+  $('wires').textContent=`4 devices, 4 cables to 4 ports, 1 network cable to the PLC. ${io} of 4 ports carry data beyond a single bit.`;
+}
+$('ds').onchange=draw;
+setInterval(()=>{ports.forEach(p=>p.t++);const p=ports[cur];if($('pd')&&p.mode==='IO-Link'&&TYPES[p.type].io)$('pd').textContent=TYPES[p.type].pd(p).val},1000);
+draw();
+})();
+</script>
+</body>
+</html>

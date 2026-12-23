@@ -1,0 +1,624 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Edge-Detection Timing Visualizer</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #eef1f2;
+    --panel: #ffffff;
+    --panel-border: #d7dde0;
+    --ink: #17222a;
+    --ink-muted: #5c6b73;
+    --accent: #c97a1d;
+    --accent-strong: #a75f0f;
+    --accent-soft: #f3e0c4;
+    --live: #23806f;
+    --live-soft: #cfe9e2;
+    --fault: #b8402f;
+    --fault-soft: #f3d9d2;
+    --grid-line: #ccd5d8;
+    --cell-off: #e6ebec;
+    --cell-off-border: #cbd4d7;
+    --mono-chip: #e4e9ea;
+    --font-display: 'IBM Plex Sans', system-ui, -apple-system, sans-serif;
+    --font-body: 'IBM Plex Sans', system-ui, -apple-system, sans-serif;
+    --font-mono: 'IBM Plex Mono', 'SF Mono', ui-monospace, monospace;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #11161a;
+      --panel: #171e23;
+      --panel-border: #2b353b;
+      --ink: #e8edef;
+      --ink-muted: #93a3aa;
+      --accent: #e0983f;
+      --accent-strong: #f0b268;
+      --accent-soft: #3a2c15;
+      --live: #4db8a0;
+      --live-soft: #17332c;
+      --fault: #e2685a;
+      --fault-soft: #3a1f1a;
+      --grid-line: #2b353b;
+      --cell-off: #1b2227;
+      --cell-off-border: #2b353b;
+      --mono-chip: #202830;
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #11161a;
+    --panel: #171e23;
+    --panel-border: #2b353b;
+    --ink: #e8edef;
+    --ink-muted: #93a3aa;
+    --accent: #e0983f;
+    --accent-strong: #f0b268;
+    --accent-soft: #3a2c15;
+    --live: #4db8a0;
+    --live-soft: #17332c;
+    --fault: #e2685a;
+    --fault-soft: #3a1f1a;
+    --grid-line: #2b353b;
+    --cell-off: #1b2227;
+    --cell-off-border: #2b353b;
+    --mono-chip: #202830;
+    color-scheme: dark;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--font-body);
+    -webkit-font-smoothing: antialiased;
+  }
+  .page {
+    max-width: 900px;
+    margin: 0 auto;
+    padding-inline: 16px;
+    padding-block: 28px 72px;
+    display: flex;
+    flex-direction: column;
+    gap: 28px;
+  }
+  header { display: flex; flex-direction: column; gap: 10px; }
+  .eyebrow {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--accent-strong);
+    font-weight: 600;
+  }
+  h1 {
+    font-family: var(--font-display);
+    font-size: clamp(24px, 4vw, 32px);
+    font-weight: 700;
+    margin: 0;
+    text-wrap: balance;
+    letter-spacing: -0.01em;
+  }
+  .lede {
+    font-size: 15px;
+    line-height: 1.55;
+    color: var(--ink-muted);
+    max-width: 640px;
+    margin: 0;
+  }
+
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--panel-border);
+    border-radius: 12px;
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .panel-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .panel-head h2 {
+    font-family: var(--font-display);
+    font-size: 17px;
+    font-weight: 600;
+    margin: 0;
+  }
+  .panel-note {
+    font-size: 13.5px;
+    line-height: 1.55;
+    color: var(--ink-muted);
+    margin: 0;
+    padding: 10px 12px;
+    background: var(--mono-chip);
+    border-radius: 8px;
+    border-left: 3px solid var(--accent);
+  }
+  .panel-note.is-fault { border-left-color: var(--fault); }
+
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; }
+  .segmented {
+    display: inline-flex;
+    background: var(--mono-chip);
+    border-radius: 8px;
+    padding: 3px;
+    gap: 2px;
+  }
+  .segmented button {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    padding: 6px 10px;
+    border: none;
+    background: transparent;
+    color: var(--ink-muted);
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  .segmented button.active {
+    background: var(--panel);
+    color: var(--ink);
+    box-shadow: 0 1px 2px rgba(0,0,0,0.08);
+  }
+  .segmented button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+  .switch-wrap {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--ink-muted);
+    cursor: pointer;
+    user-select: none;
+  }
+  .switch-wrap .on-label { color: var(--fault); font-weight: 600; }
+  .switch {
+    position: relative;
+    width: 44px;
+    height: 24px;
+    border-radius: 999px;
+    background: var(--cell-off);
+    border: 1px solid var(--cell-off-border);
+    flex: none;
+    transition: background 0.15s ease, border-color 0.15s ease;
+  }
+  .switch .knob {
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: var(--ink-muted);
+    transition: transform 0.15s ease, background 0.15s ease;
+  }
+  .switch[aria-checked="true"] { background: var(--fault-soft); border-color: var(--fault); }
+  .switch[aria-checked="true"] .knob { transform: translateX(20px); background: var(--fault); }
+  .switch-wrap:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  .scope { display: flex; flex-direction: column; gap: 6px; overflow-x: auto; }
+  .ruler { display: flex; gap: 3px; padding-left: 148px; margin-bottom: 2px; }
+  .ruler span {
+    width: 26px;
+    flex: none;
+    text-align: center;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--ink-muted);
+  }
+  .row { display: flex; align-items: center; gap: 10px; min-width: max-content; }
+  .row-label {
+    width: 138px;
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+  .row-title { font-size: 12.5px; font-weight: 600; }
+  .row-sub {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--ink-muted);
+  }
+  .row-sub.addr-fault { color: var(--fault); font-weight: 600; }
+  .cells { display: flex; gap: 3px; }
+  .cell {
+    width: 26px;
+    height: 26px;
+    flex: none;
+    border-radius: 4px;
+    border: 1px solid var(--cell-off-border);
+    background: var(--cell-off);
+    padding: 0;
+    cursor: default;
+    display: block;
+  }
+  .cell.editable { cursor: pointer; }
+  .cell.editable:hover { border-color: var(--accent); }
+  .cell.editable:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .cell.on { background: var(--accent-soft); border-color: var(--accent); }
+  .cell.bit-on { background: var(--live-soft); border-color: var(--live); }
+  .cell.pulse-on {
+    background: var(--accent);
+    border-color: var(--accent-strong);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent);
+  }
+  .row.is-fault .cell.pulse-on {
+    background: var(--fault);
+    border-color: var(--fault);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--fault) 28%, transparent);
+  }
+
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+    font-size: 11.5px;
+    color: var(--ink-muted);
+    align-items: center;
+  }
+  .legend .swatch {
+    display: inline-block;
+    width: 12px;
+    height: 12px;
+    border-radius: 3px;
+    margin-right: 5px;
+    vertical-align: -1px;
+    border: 1px solid var(--cell-off-border);
+  }
+  .hint {
+    font-size: 12px;
+    color: var(--ink-muted);
+    font-style: italic;
+  }
+
+  footer {
+    font-size: 12px;
+    color: var(--ink-muted);
+    line-height: 1.6;
+    border-top: 1px solid var(--panel-border);
+    padding-top: 16px;
+  }
+</style>
+</head>
+<body>
+
+<div class="page">
+  <header>
+    <div class="eyebrow">A8 · EET 2410 Mechatronics I — learning aide</div>
+    <h1>Edge-Detection Timing Visualizer</h1>
+    <p class="lede">Every one-shot instruction — Allen-Bradley's OSR, OSF, and ONS, or Siemens' P_TRIG and N_TRIG — works by comparing an input to its own private "blocking bit," a bit that remembers what the input was doing last scan. Click a cell to flip that scan, or click and drag across a row to paint several at once.</p>
+  </header>
+
+  <section class="panel">
+    <div class="panel-head">
+      <h2>One instruction, working correctly</h2>
+      <div class="controls">
+        <div class="segmented" data-group="platform">
+          <button type="button" data-value="ab" class="active">Allen-Bradley</button>
+          <button type="button" data-value="siemens">Siemens</button>
+        </div>
+        <div class="segmented" data-group="edge">
+          <button type="button" data-value="rising" class="active">Rising ↑</button>
+          <button type="button" data-value="falling">Falling ↓</button>
+        </div>
+      </div>
+    </div>
+    <div class="scope" id="scope-single"></div>
+    <div class="legend">
+      <span><span class="swatch" style="background:var(--accent-soft);border-color:var(--accent)"></span>input high</span>
+      <span><span class="swatch" style="background:var(--live-soft);border-color:var(--live)"></span>blocking bit true</span>
+      <span><span class="swatch" style="background:var(--accent);border-color:var(--accent-strong)"></span>one-shot pulse</span>
+      <span class="hint">The pulse fires for exactly one scan, right on the edge — then disappears even though the input stays high.</span>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head">
+      <h2>Two instructions, one shared mistake</h2>
+      <div class="switch-wrap" id="fault-toggle" role="switch" aria-checked="false" tabindex="0">
+        <span>Unique addresses</span>
+        <span class="switch" aria-hidden="true"><span class="knob"></span></span>
+        <span class="on-label">Shared address (the mistake)</span>
+      </div>
+    </div>
+    <p class="panel-note" id="fault-caption"></p>
+    <div class="scope" id="scope-dual"></div>
+    <div class="legend">
+      <span><span class="swatch" style="background:var(--accent-soft);border-color:var(--accent)"></span>input high</span>
+      <span><span class="swatch" style="background:var(--live-soft);border-color:var(--live)"></span>blocking bit true</span>
+      <span><span class="swatch" style="background:var(--accent);border-color:var(--accent-strong)"></span>correct pulse</span>
+      <span><span class="swatch" style="background:var(--fault);border-color:var(--fault)"></span>corrupted pulse</span>
+    </div>
+  </section>
+
+  <footer>
+    MotorStart's rung is written above DoorSensor's rung in both scenarios — same top-to-bottom scan order as every rung in this course. In the shared-address scenario, that order is exactly what breaks things: MotorStart's rung runs first each scan and overwrites the one shared bit before DoorSensor's rung ever gets to read what its own input was doing last scan.
+  </footer>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  var SCAN_COUNT = 16;
+
+  var state = {
+    platform: 'ab',
+    edge: 'rising',
+    single: [0,0,1,1,1,0,0,0,1,1,0,0,0,1,1,0],
+    dualMotor: [0,1,1,0,0,0,1,1,1,0,0,1,0,0,1,1],
+    dualDoor: [0,0,1,1,0,1,1,0,0,0,1,1,1,0,0,1],
+    fault: false
+  };
+
+  function computeTrace(input, edge) {
+    var bit = false, pulses = [], bits = [];
+    for (var i = 0; i < input.length; i++) {
+      var v = !!input[i];
+      var p = edge === 'rising' ? (v && !bit) : (!v && bit);
+      pulses.push(p);
+      bits.push(bit);
+      bit = v;
+    }
+    return { pulses: pulses, bits: bits };
+  }
+
+  function computeDual(motor, door, edge, fault) {
+    if (!fault) {
+      var a = computeTrace(motor, edge);
+      var b = computeTrace(door, edge);
+      return { pulseA: a.pulses, pulseB: b.pulses, bitA: a.bits, bitB: b.bits, shared: null };
+    }
+    var bit = false, pulseA = [], pulseB = [], shared = [];
+    for (var i = 0; i < motor.length; i++) {
+      var mv = !!motor[i], dv = !!door[i];
+      var pA = edge === 'rising' ? (mv && !bit) : (!mv && bit);
+      bit = mv;
+      var pB = edge === 'rising' ? (dv && !bit) : (!dv && bit);
+      bit = dv;
+      pulseA.push(pA); pulseB.push(pB); shared.push(bit);
+    }
+    return { pulseA: pulseA, pulseB: pulseB, bitA: null, bitB: null, shared: shared };
+  }
+
+  function osName(platform, edge) {
+    if (platform === 'ab') return edge === 'rising' ? 'OSR / ONS' : 'OSF';
+    return edge === 'rising' ? 'P_TRIG' : 'N_TRIG';
+  }
+
+  function makeRuler() {
+    var r = document.createElement('div');
+    r.className = 'ruler';
+    for (var i = 1; i <= SCAN_COUNT; i++) {
+      var s = document.createElement('span');
+      s.textContent = i;
+      r.appendChild(s);
+    }
+    return r;
+  }
+
+  // A computed (read-only) row: cells are created once; .update(values) just toggles fill classes.
+  function buildComputedRow(title, sub, kind, faultStyled) {
+    var row = document.createElement('div');
+    row.className = 'row' + (faultStyled ? ' is-fault' : '');
+    var label = document.createElement('div');
+    label.className = 'row-label';
+    var t = document.createElement('div');
+    t.className = 'row-title';
+    t.textContent = title;
+    var s = document.createElement('div');
+    s.className = 'row-sub';
+    s.textContent = sub;
+    label.appendChild(t);
+    label.appendChild(s);
+    row.appendChild(label);
+
+    var cells = document.createElement('div');
+    cells.className = 'cells';
+    var cellEls = [];
+    for (var i = 0; i < SCAN_COUNT; i++) {
+      var c = document.createElement('div');
+      c.className = 'cell';
+      cells.appendChild(c);
+      cellEls.push(c);
+    }
+    row.appendChild(cells);
+
+    var onClass = kind === 'bit' ? 'bit-on' : 'pulse-on';
+    return {
+      row: row,
+      titleEl: t,
+      subEl: s,
+      update: function (values) {
+        for (var i = 0; i < values.length; i++) {
+          cellEls[i].classList.toggle(onClass, !!values[i]);
+        }
+      }
+    };
+  }
+
+  // An editable input row: cells are created once; clicking/dragging toggles the
+  // backing array directly and repaints only the clicked cell, then calls onChange().
+  function buildInputRow(title, sub, arr, onChange, faultStyled) {
+    var row = document.createElement('div');
+    row.className = 'row' + (faultStyled ? ' is-fault' : '');
+    var label = document.createElement('div');
+    label.className = 'row-label';
+    var t = document.createElement('div');
+    t.className = 'row-title';
+    t.textContent = title;
+    var s = document.createElement('div');
+    s.className = 'row-sub' + (faultStyled ? ' addr-fault' : '');
+    s.textContent = sub;
+    label.appendChild(t);
+    label.appendChild(s);
+    row.appendChild(label);
+
+    var cells = document.createElement('div');
+    cells.className = 'cells';
+    var painting = null;
+
+    arr.forEach(function (v, idx) {
+      var cell = document.createElement('button');
+      cell.type = 'button';
+      cell.className = 'cell editable' + (v ? ' on' : '');
+      cell.setAttribute('aria-pressed', v ? 'true' : 'false');
+
+      function setVal(next) {
+        arr[idx] = next ? 1 : 0;
+        cell.classList.toggle('on', !!next);
+        cell.setAttribute('aria-pressed', next ? 'true' : 'false');
+        onChange();
+      }
+
+      cell.addEventListener('mousedown', function (e) {
+        e.preventDefault();
+        var next = !arr[idx];
+        painting = next;
+        setVal(next);
+      });
+      cell.addEventListener('mouseenter', function () {
+        if (painting !== null) setVal(painting);
+      });
+      cell.addEventListener('keydown', function (e) {
+        if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); setVal(!arr[idx]); }
+      });
+      cells.appendChild(cell);
+    });
+
+    document.addEventListener('mouseup', function () { painting = null; });
+
+    row.appendChild(cells);
+    return { row: row, setSub: function (text) { s.textContent = text; }, setSubFault: function (isFault) { s.classList.toggle('addr-fault', isFault); } };
+  }
+
+  var single = null;
+
+  function buildSingleScope() {
+    var host = document.getElementById('scope-single');
+    host.innerHTML = '';
+    host.appendChild(makeRuler());
+
+    var inputRow = buildInputRow('Input', 'MotorStart (I:0/1)', state.single, refreshSingle);
+    var bitRow = buildComputedRow('Blocking bit', 'MotorStart_OS', 'bit');
+    var pulseRow = buildComputedRow('', 'one scan wide', 'pulse');
+
+    host.appendChild(inputRow.row);
+    host.appendChild(bitRow.row);
+    host.appendChild(pulseRow.row);
+
+    single = { inputRow: inputRow, bitRow: bitRow, pulseRow: pulseRow };
+    refreshSingle();
+  }
+
+  function refreshSingle() {
+    var trace = computeTrace(state.single, state.edge);
+    single.pulseRow.titleEl.textContent = osName(state.platform, state.edge) + ' output';
+    single.bitRow.update(trace.bits);
+    single.pulseRow.update(trace.pulses);
+  }
+
+  var dual = null;
+
+  function buildDualScope() {
+    var host = document.getElementById('scope-dual');
+    host.innerHTML = '';
+    host.appendChild(makeRuler());
+
+    var motorRow = buildInputRow('Input — MotorStart', '', state.dualMotor, refreshDual, state.fault);
+    var motorBitRow = state.fault ? null : buildComputedRow('Blocking bit', 'MotorStart_OS', 'bit');
+    var pulseARow = buildComputedRow('', 'rung executes first', 'pulse', state.fault);
+    var sharedBitRow = state.fault ? buildComputedRow('Shared blocking bit', 'OS_1 — read AND written by both rungs', 'bit') : null;
+    var doorRow = buildInputRow('Input — DoorSensor', '', state.dualDoor, refreshDual, state.fault);
+    var doorBitRow = state.fault ? null : buildComputedRow('Blocking bit', 'DoorSensor_OS', 'bit');
+    var pulseBRow = buildComputedRow('', 'rung executes second', 'pulse', state.fault);
+
+    host.appendChild(motorRow.row);
+    if (motorBitRow) host.appendChild(motorBitRow.row);
+    host.appendChild(pulseARow.row);
+    if (sharedBitRow) host.appendChild(sharedBitRow.row);
+    host.appendChild(doorRow.row);
+    if (doorBitRow) host.appendChild(doorBitRow.row);
+    host.appendChild(pulseBRow.row);
+
+    dual = {
+      motorRow: motorRow, motorBitRow: motorBitRow, pulseARow: pulseARow,
+      sharedBitRow: sharedBitRow, doorRow: doorRow, doorBitRow: doorBitRow, pulseBRow: pulseBRow
+    };
+    refreshDual();
+  }
+
+  function refreshDual() {
+    var result = computeDual(state.dualMotor, state.dualDoor, state.edge, state.fault);
+    var name = osName(state.platform, state.edge);
+
+    dual.motorRow.setSub(state.fault ? 'address: OS_1' : 'address: MotorStart_OS');
+    dual.doorRow.setSub(state.fault ? 'address: OS_1' : 'address: DoorSensor_OS');
+    dual.motorRow.setSubFault(state.fault);
+    dual.doorRow.setSubFault(state.fault);
+
+    dual.pulseARow.titleEl.textContent = name + ' — MotorStart';
+    dual.pulseBRow.titleEl.textContent = name + ' — DoorSensor';
+    dual.pulseARow.update(result.pulseA);
+    dual.pulseBRow.update(result.pulseB);
+
+    if (state.fault) {
+      dual.sharedBitRow.update(result.shared);
+    } else {
+      dual.motorBitRow.update(result.bitA);
+      dual.doorBitRow.update(result.bitB);
+    }
+
+    var caption = document.getElementById('fault-caption');
+    if (state.fault) {
+      caption.className = 'panel-note is-fault';
+      caption.textContent = 'Both instructions now point at address OS_1 — the classic copy-paste mistake. MotorStart’s rung runs first each scan and overwrites the one shared bit before DoorSensor’s rung ever reads it. DoorSensor’s pulse no longer reflects its own input’s history at all — it’s reacting to whatever MotorStart happens to be doing. Try setting DoorSensor high for several scans in a row and watch it re-fire.';
+    } else {
+      caption.className = 'panel-note';
+      caption.textContent = 'Each instruction has its own address — MotorStart_OS and DoorSensor_OS — so each pulses cleanly on its own edges, completely independent of what the other one is doing.';
+    }
+  }
+
+  document.querySelectorAll('.segmented').forEach(function (group) {
+    group.querySelectorAll('button').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        group.querySelectorAll('button').forEach(function (b) { b.classList.remove('active'); });
+        btn.classList.add('active');
+        var key = group.getAttribute('data-group');
+        state[key] = btn.getAttribute('data-value');
+        refreshSingle();
+        refreshDual();
+      });
+    });
+  });
+
+  var faultToggle = document.getElementById('fault-toggle');
+  function setFault(val) {
+    state.fault = val;
+    faultToggle.setAttribute('aria-checked', val ? 'true' : 'false');
+    faultToggle.querySelector('.switch').setAttribute('aria-checked', val ? 'true' : 'false');
+    buildDualScope();
+  }
+  faultToggle.addEventListener('click', function () { setFault(!state.fault); });
+  faultToggle.addEventListener('keydown', function (e) {
+    if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); setFault(!state.fault); }
+  });
+
+  buildSingleScope();
+  buildDualScope();
+})();
+</script>
+
+</body></html>

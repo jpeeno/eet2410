@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Siemens Memory Map — Where Does That Address Actually Live?</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root{
+    --ground:#EDEFEE; --panel:#FAFBFA; --ink:#14181D; --soft:#5A646B;
+    --rule:#C6CFD2; --rule-soft:#DFE5E6;
+    --live:#C87A00; --live-soft:#F6E6C8; --dead:#98A2A8;
+    --warn:#B3261E; --warn-soft:#FBE4E2;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{
+      --ground:#14181A; --panel:#1C2124; --ink:#E7ECEC; --soft:#98A3A8;
+      --rule:#394246; --rule-soft:#2A3134;
+      --live:#F0A63A; --live-soft:#3A2C12; --dead:#5C666B;
+      --warn:#F0645C; --warn-soft:#3A1E1C;
+    }
+  }
+  :root[data-theme="light"]{
+    --ground:#EDEFEE; --panel:#FAFBFA; --ink:#14181D; --soft:#5A646B;
+    --rule:#C6CFD2; --rule-soft:#DFE5E6;
+    --live:#C87A00; --live-soft:#F6E6C8; --dead:#98A2A8;
+    --warn:#B3261E; --warn-soft:#FBE4E2;
+  }
+  :root[data-theme="dark"]{
+    --ground:#14181A; --panel:#1C2124; --ink:#E7ECEC; --soft:#98A3A8;
+    --rule:#394246; --rule-soft:#2A3134;
+    --live:#F0A63A; --live-soft:#3A2C12; --dead:#5C666B;
+    --warn:#F0645C; --warn-soft:#3A1E1C;
+  }
+  *{box-sizing:border-box;}
+  body{margin:0;background:var(--ground);color:var(--ink);
+       font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,"Helvetica Neue",Arial,sans-serif;}
+  .wrap{max-width:64rem;margin:0 auto;padding:1.5rem 1.25rem 4rem;}
+  .eyebrow{font-size:.75rem;letter-spacing:.09em;text-transform:uppercase;color:var(--soft);font-weight:700;margin:0 0 .35rem;}
+  h1{font-size:1.7rem;line-height:1.25;margin:0 0 .4rem;font-weight:700;letter-spacing:-.01em;}
+  .sub{font-size:.92rem;color:var(--soft);margin:0 0 1.5rem;max-width:46rem;}
+  .panel{background:var(--panel);border:1px solid var(--rule);border-radius:8px;padding:1.1rem 1.25rem;margin:0 0 1.35rem;}
+  .row{display:flex;gap:.6rem;flex-wrap:wrap;align-items:center;}
+  input[type="text"]{font-family:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace;
+       font-size:1rem;padding:.55rem .7rem;border-radius:6px;border:1.5px solid var(--rule);
+       background:var(--panel);color:var(--ink);width:11rem;}
+  input[type="text"]:focus{outline:2px solid var(--live);outline-offset:1px;border-color:var(--live);}
+  button{font-family:inherit;font-size:.92rem;font-weight:600;padding:.55rem 1rem;border-radius:6px;
+         border:1.5px solid var(--rule);background:var(--panel);color:var(--ink);cursor:pointer;}
+  button:hover{border-color:var(--live);}
+  button.primary{background:var(--live);border-color:var(--live);color:#1a1200;}
+  button.ghost{border-style:dashed;font-weight:500;font-size:.85rem;padding:.4rem .7rem;}
+  .err{color:var(--warn);font-size:.85rem;margin:.5rem 0 0;min-height:1.2em;}
+  .examples{font-size:.82rem;color:var(--soft);margin-top:.7rem;}
+  .examples button{font-size:.8rem;padding:.25rem .55rem;margin:.15rem .3rem .15rem 0;}
+
+  .legend{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:1rem;}
+  .chip{display:flex;align-items:center;gap:.45rem;background:var(--ground);border:1px solid var(--rule);
+        border-radius:999px;padding:.3rem .5rem .3rem .4rem;font-size:.85rem;}
+  .swatch{width:12px;height:12px;border-radius:3px;flex:none;}
+  .chip .desc{color:var(--soft);font-size:.78rem;}
+  .chip button{border:none;background:none;padding:0 .2rem;font-size:1rem;line-height:1;color:var(--soft);cursor:pointer;}
+  .chip button:hover{color:var(--warn);}
+
+  .warnbox{background:var(--warn-soft);border:1px solid var(--warn);border-radius:8px;
+           padding:.9rem 1.1rem;margin:0 0 1.35rem;}
+  .warnbox h3{margin:0 0 .5rem;font-size:.78rem;letter-spacing:.06em;text-transform:uppercase;color:var(--warn);}
+  .warnbox p{margin:0 0 .4rem;font-size:.92rem;line-height:1.5;}
+  .warnbox p:last-child{margin-bottom:0;}
+
+  .area{margin:0 0 1.6rem;}
+  .area-title{display:flex;align-items:baseline;gap:.6rem;margin:0 0 .5rem;}
+  .area-title h2{font-size:1.05rem;margin:0;font-weight:700;}
+  .area-title .tag{font-family:"IBM Plex Mono",monospace;font-size:.78rem;color:var(--soft);
+                    border:1px solid var(--rule);border-radius:4px;padding:.05rem .4rem;}
+  table.grid{border-collapse:collapse;font-family:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace;font-size:.82rem;width:100%;}
+  table.grid th, table.grid td{border:1px solid var(--rule-soft);text-align:center;padding:0;}
+  table.grid th{background:var(--ground);color:var(--soft);font-weight:600;padding:.35rem 0;font-size:.75rem;}
+  table.grid th.bytecol{text-align:left;padding-left:.5rem;width:5.5rem;}
+  td.bytelabel{text-align:left;padding-left:.5rem;color:var(--soft);background:var(--ground);font-weight:600;white-space:nowrap;}
+  td.cell{height:2.1rem;position:relative;min-width:2.1rem;}
+  .fill{position:absolute;inset:2px;border-radius:3px;opacity:.55;}
+  .fill.overlap{opacity:.9;}
+  .bitlabel{position:absolute;bottom:1px;right:3px;font-size:.62rem;color:var(--soft);pointer-events:none;}
+
+  .hint{font-size:.85rem;color:var(--soft);margin:.6rem 0 0;}
+  code{font-family:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace;background:var(--ground);
+       border:1px solid var(--rule);border-radius:4px;padding:.05em .35em;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <p class="eyebrow">EET 2410 &middot; Siemens addressing aide</p>
+  <h1>Where does that address actually live?</h1>
+  <p class="sub">Type a Siemens memory address the way you'd type it in TIA Portal &mdash; <code>M0.3</code>, <code>MW0</code>, <code>MB2</code>, <code>MD4</code> &mdash; and watch where it actually falls in memory. Bit, byte, word, and double-word addresses all read from the <em>same</em> physical bytes, so it's easy to declare two tags that quietly overlap without either one throwing an error.</p>
+
+  <div class="panel">
+    <div class="row">
+      <input type="text" id="addrInput" placeholder="e.g. MW0" autocomplete="off" spellcheck="false">
+      <button class="primary" id="addBtn">Add address</button>
+      <button id="clearBtn">Clear all</button>
+    </div>
+    <p class="err" id="errMsg"></p>
+    <div class="examples">
+      Try:
+      <button class="ghost" data-ex="MW0,M0.3">MW0 + M0.3 (the classic one)</button>
+      <button class="ghost" data-ex="MD0,MW2,MB1">MD0 + MW2 + MB1</button>
+      <button class="ghost" data-ex="M0.0,I0.0">M0.0 + I0.0 (different areas, no overlap)</button>
+    </div>
+    <div class="legend" id="legend"></div>
+  </div>
+
+  <div id="warnArea"></div>
+  <div id="grids"></div>
+
+  <p class="hint">Bit numbering runs 7 (high) on the left to 0 (low) on the right, matching how TIA Portal lists a byte. A word (<code>W</code>) spans two consecutive bytes; a double word (<code>D</code>) spans four. Different memory areas (<code>I</code>, <code>Q</code>, <code>M</code>) never overlap each other &mdash; each has its own separate memory, which is why <code>M0.0</code> and <code>I0.0</code> can coexist with no conflict even though the numbers match.</p>
+</div>
+
+<script>
+(function(){
+  const PALETTE = ["#1F6FEB","#0B7A5A","#6E3FBF","#C8102E","#B26B00","#0E7C86","#A6416B","#4C6B22"];
+  let nextColor = 0;
+  let addresses = []; // {id, raw, area, kind, byte, bit, color}
+  let idCounter = 0;
+
+  const addrInput = document.getElementById('addrInput');
+  const addBtn = document.getElementById('addBtn');
+  const clearBtn = document.getElementById('clearBtn');
+  const errMsg = document.getElementById('errMsg');
+  const legend = document.getElementById('legend');
+  const warnArea = document.getElementById('warnArea');
+  const grids = document.getElementById('grids');
+
+  function parseAddress(raw){
+    const s = raw.trim().toUpperCase().replace(/\s+/g,'');
+    if(!s) return {error: "Type an address first."};
+    let m;
+    if((m = s.match(/^([IQM])(\d+)\.([0-7])$/))){
+      return {area:m[1], kind:'bit', byte:parseInt(m[2],10), bit:parseInt(m[3],10), raw:s};
+    }
+    if((m = s.match(/^([IQM])B(\d+)$/))){
+      return {area:m[1], kind:'byte', byte:parseInt(m[2],10), raw:s};
+    }
+    if((m = s.match(/^([IQM])W(\d+)$/))){
+      return {area:m[1], kind:'word', byte:parseInt(m[2],10), raw:s};
+    }
+    if((m = s.match(/^([IQM])D(\d+)$/))){
+      return {area:m[1], kind:'dword', byte:parseInt(m[2],10), raw:s};
+    }
+    if(s.match(/^[IQM]\d+\.\d+$/)){
+      return {error: `"${s}" — bit number has to be 0 through 7.`};
+    }
+    return {error: `Couldn't parse "${s}". Try formats like M0.3, MB2, MW0, or MD4.`};
+  }
+
+  function byteSpan(a){
+    const len = a.kind === 'bit' ? 1 : a.kind === 'byte' ? 1 : a.kind === 'word' ? 2 : 4;
+    const bytes = [];
+    for(let i=0;i<len;i++) bytes.push(a.byte+i);
+    return bytes;
+  }
+
+  function describeSpan(a){
+    if(a.kind === 'bit') return `byte ${a.byte}, bit ${a.bit} only`;
+    if(a.kind === 'byte') return `byte ${a.byte} (all 8 bits)`;
+    if(a.kind === 'word') return `bytes ${a.byte}–${a.byte+1} (16 bits)`;
+    return `bytes ${a.byte}–${a.byte+3} (32 bits)`;
+  }
+
+  function cellsOf(a){
+    // returns set of "byte.bit" strings this address occupies
+    const cells = [];
+    if(a.kind === 'bit'){ cells.push(a.byte+'.'+a.bit); return cells; }
+    for(const b of byteSpan(a)){
+      for(let bit=0; bit<8; bit++) cells.push(b+'.'+bit);
+    }
+    return cells;
+  }
+
+  function addAddress(raw){
+    const parsed = parseAddress(raw);
+    if(parsed.error){ errMsg.textContent = parsed.error; return false; }
+    errMsg.textContent = "";
+    const dup = addresses.some(x => x.raw === parsed.raw);
+    if(dup){ errMsg.textContent = `${parsed.raw} is already on the map.`; return false; }
+    parsed.id = ++idCounter;
+    parsed.color = PALETTE[nextColor % PALETTE.length];
+    nextColor++;
+    addresses.push(parsed);
+    render();
+    return true;
+  }
+
+  function removeAddress(id){
+    addresses = addresses.filter(a => a.id !== id);
+    render();
+  }
+
+  function computeOverlaps(){
+    // group by area, compare pairwise
+    const warnings = [];
+    const cellOwners = {}; // area -> "byte.bit" -> [addr,...]
+    for(const a of addresses){
+      cellOwners[a.area] = cellOwners[a.area] || {};
+      for(const c of cellsOf(a)){
+        cellOwners[a.area][c] = cellOwners[a.area][c] || [];
+        cellOwners[a.area][c].push(a);
+      }
+    }
+    const seenPairs = new Set();
+    for(const area in cellOwners){
+      for(const cell in cellOwners[area]){
+        const owners = cellOwners[area][cell];
+        if(owners.length > 1){
+          for(let i=0;i<owners.length;i++){
+            for(let j=i+1;j<owners.length;j++){
+              const key = [owners[i].id, owners[j].id].sort().join('-');
+              if(seenPairs.has(key)) continue;
+              seenPairs.add(key);
+              warnings.push({a: owners[i], b: owners[j]});
+            }
+          }
+        }
+      }
+    }
+    return {cellOwners, warnings};
+  }
+
+  function render(){
+    // legend
+    legend.innerHTML = '';
+    for(const a of addresses){
+      const chip = document.createElement('div');
+      chip.className = 'chip';
+      chip.innerHTML = `<span class="swatch" style="background:${a.color}"></span>
+        <strong>${a.raw}</strong><span class="desc">${describeSpan(a)}</span>
+        <button title="remove" data-id="${a.id}">&times;</button>`;
+      legend.appendChild(chip);
+    }
+    legend.querySelectorAll('button[data-id]').forEach(b=>{
+      b.addEventListener('click', ()=>removeAddress(parseInt(b.dataset.id,10)));
+    });
+
+    const {cellOwners, warnings} = computeOverlaps();
+
+    // warnings
+    if(warnings.length){
+      const box = document.createElement('div');
+      box.className = 'warnbox';
+      let html = `<h3>${warnings.length} overlap${warnings.length>1?'s':''} found</h3>`;
+      for(const w of warnings){
+        html += `<p><strong>${w.a.raw}</strong> and <strong>${w.b.raw}</strong> share memory &mdash; `
+              + `${w.a.raw} covers ${describeSpan(w.a)}, ${w.b.raw} covers ${describeSpan(w.b)}. `
+              + `Writing to one will change the value the other one reads.</p>`;
+      }
+      box.innerHTML = html;
+      warnArea.innerHTML = '';
+      warnArea.appendChild(box);
+    } else {
+      warnArea.innerHTML = '';
+    }
+
+    // grids: always show M; show I / Q only once used
+    grids.innerHTML = '';
+    const areasToShow = ['M'];
+    if(addresses.some(a=>a.area==='I')) areasToShow.push('I');
+    if(addresses.some(a=>a.area==='Q')) areasToShow.push('Q');
+
+    for(const area of areasToShow){
+      grids.appendChild(buildAreaGrid(area, addresses.filter(a=>a.area===area), cellOwners[area]||{}));
+    }
+  }
+
+  function buildAreaGrid(area, areaAddrs, owners){
+    const wrap = document.createElement('div');
+    wrap.className = 'area';
+
+    let maxByte = 11; // default visible range: bytes 0-11
+    for(const a of areaAddrs){
+      const bytes = byteSpan(a);
+      maxByte = Math.max(maxByte, Math.max(...bytes) + 1);
+    }
+
+    const title = document.createElement('div');
+    title.className = 'area-title';
+    const areaName = area === 'M' ? 'Bit memory (Merker)' : area === 'I' ? 'Inputs' : 'Outputs';
+    title.innerHTML = `<h2>${areaName}</h2><span class="tag">${area} area</span>`;
+    wrap.appendChild(title);
+
+    const table = document.createElement('table');
+    table.className = 'grid';
+    let thead = '<tr><th class="bytecol">Byte</th>';
+    for(let bit=7; bit>=0; bit--) thead += `<th>${bit}</th>`;
+    thead += '</tr>';
+    let tbody = '';
+    for(let byte=0; byte<=maxByte; byte++){
+      tbody += `<tr><td class="bytelabel">Byte ${byte}</td>`;
+      for(let bit=7; bit>=0; bit--){
+        const key = byte+'.'+bit;
+        const cellOwners = owners[key] || [];
+        let inner = '';
+        if(cellOwners.length === 1){
+          inner = `<div class="fill" style="background:${cellOwners[0].color}" title="${cellOwners[0].raw}"></div>`;
+        } else if(cellOwners.length > 1){
+          const stripes = cellOwners.map((o,i)=>{
+            const pct1 = (i/cellOwners.length*100).toFixed(1);
+            const pct2 = ((i+1)/cellOwners.length*100).toFixed(1);
+            return `${o.color} ${pct1}% ${pct2}%`;
+          }).join(',');
+          const names = cellOwners.map(o=>o.raw).join(' + ');
+          inner = `<div class="fill overlap" style="background:repeating-linear-gradient(135deg,${stripes})" title="${names} overlap here"></div>`;
+        }
+        tbody += `<td class="cell">${inner}</td>`;
+      }
+      tbody += '</tr>';
+    }
+    table.innerHTML = thead + tbody;
+    wrap.appendChild(table);
+    return wrap;
+  }
+
+  addBtn.addEventListener('click', ()=>{
+    if(addAddress(addrInput.value)) addrInput.value = '';
+    addrInput.focus();
+  });
+  addrInput.addEventListener('keydown', (e)=>{
+    if(e.key === 'Enter'){ if(addAddress(addrInput.value)) addrInput.value=''; }
+  });
+  clearBtn.addEventListener('click', ()=>{
+    addresses = []; nextColor = 0; errMsg.textContent=''; render();
+  });
+  document.querySelectorAll('button.ghost').forEach(b=>{
+    b.addEventListener('click', ()=>{
+      addresses = []; nextColor = 0; errMsg.textContent='';
+      const list = b.dataset.ex.split(',');
+      for(const raw of list) addAddress(raw);
+    });
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>

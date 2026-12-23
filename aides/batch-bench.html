@@ -1,0 +1,690 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Batch Bench</title>
+<style>
+/* Layout: one bench, three panels chosen by tab or by the address (#recipe, #engine, #model).
+   Recipe library: a library, a frozen copy, and a batch stepping through it.
+   Step engine: a tank on a scale, the engine's state, the phase handshake, the report.
+   ISA-88 model: the same plant as a physical tree and a procedural tree. */
+:root{
+  --page:#dfe9ee; --card:#ffffff; --ink:#1c2a35; --muted:#5f7280; --rule:#c5d3db;
+  --accent:#0f9d9a; --accent-soft:#d9f1f0; --warn:#c2410c; --warn-soft:#fde8dc;
+  --bad:#b3261e; --bad-soft:#fbe4e2; --good:#2f7d32; --good-soft:#e1f2e2;
+  --hot:#f08a1c; --hot-soft:#fdeed8; --blue:#3a6fe0; --blue-soft:#e0e9fc;
+  color-scheme:light;
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;background:var(--page);color:var(--ink);
+  font-family:"Trebuchet MS","Segoe UI",system-ui,sans-serif;font-size:15px;line-height:1.4}
+body{padding:14px 16px 28px}
+.wrap{max-width:1280px;margin:0 auto}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+h1{font-size:1.55rem;margin:0 0 .15rem;letter-spacing:-.01em}
+.lede{margin:0 0 .7rem;color:var(--muted);max-width:80ch}
+.tabs{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}
+.tabs button{border:2px solid var(--ink);background:#fff;border-radius:10px;padding:7px 14px;font:inherit;font-weight:700;cursor:pointer;color:var(--ink)}
+.tabs button[aria-pressed="true"]{background:var(--ink);color:#fff}
+button,select,input{font:inherit;color:var(--ink)}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.btn{border:2px solid var(--ink);background:#fff;border-radius:10px;padding:6px 13px;cursor:pointer;font-weight:700}
+.btn:hover:not(:disabled){background:#f1f7f9}
+.btn:disabled{opacity:.4;cursor:not-allowed}
+.btn.go{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.go:hover:not(:disabled){background:#0c8583}
+.btn.warn{border-color:var(--warn);color:var(--warn)}
+.seg{display:inline-flex;border:2px solid var(--ink);border-radius:10px;overflow:hidden}
+.seg button{border:0;background:#fff;padding:6px 12px;cursor:pointer;font-weight:700}
+.seg button[aria-pressed="true"]{background:var(--ink);color:#fff}
+.seg button:disabled{opacity:.5;cursor:not-allowed}
+select,input[type=text]{border:2px solid var(--ink);background:#fff;border-radius:10px;padding:5px 8px}
+input[type=text]{width:5.5ch;text-align:center;font-family:ui-monospace,Menlo,Consolas,monospace;font-weight:700;letter-spacing:.05em;min-width:78px}
+label{font-weight:700}
+.card{background:var(--card);border:2px solid var(--ink);border-radius:14px;padding:10px 12px;box-shadow:0 4px 14px rgba(28,42,53,.12)}
+.card h2{font-size:.82rem;letter-spacing:.09em;text-transform:uppercase;margin:0 0 6px;color:var(--muted)}
+.mono{font-family:ui-monospace,Menlo,Consolas,"DejaVu Sans Mono",monospace}
+.panel{display:none}
+.panel.on{display:block}
+.row{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
+.note{font-size:.88rem;color:var(--muted);margin:8px 0 0;max-width:110ch}
+.msg{border-radius:10px;padding:7px 11px;font-weight:700;border:2px solid var(--rule);background:#f4f8fa;min-height:2.3em}
+.msg.bad{background:var(--bad-soft);border-color:var(--bad);color:var(--bad)}
+.msg.good{background:var(--good-soft);border-color:var(--good);color:var(--good)}
+.msg.warn{background:var(--warn-soft);border-color:var(--warn);color:var(--warn)}
+table{border-collapse:collapse;width:100%}
+th,td{padding:3px 7px;text-align:left;font-size:.9rem;border-bottom:1px solid var(--rule)}
+th{font-size:.75rem;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+tr.sel td{background:var(--accent-soft)}
+tr.edited td.t{color:var(--warn);font-weight:700}
+tr.cur td{background:var(--hot-soft)}
+.chip{display:inline-block;border:2px solid var(--rule);border-radius:999px;padding:2px 10px;font-weight:700;font-size:.85rem;background:#fff;color:var(--muted)}
+.chip.on{border-color:var(--ink);background:var(--ink);color:#fff}
+.chip.hold{border-color:var(--warn);background:var(--warn);color:#fff}
+.chip.done{border-color:var(--good);background:var(--good);color:#fff}
+.lamp{display:inline-flex;align-items:center;gap:5px;font-weight:700;font-size:.85rem}
+.lamp i{width:14px;height:14px;border-radius:50%;background:#cfd9de;border:2px solid var(--ink);display:inline-block}
+.lamp.on i{background:var(--hot)}
+.grid1{display:grid;grid-template-columns:minmax(300px,36fr) minmax(0,64fr);gap:12px}
+.grid1 .right{display:grid;gap:12px;align-content:start}
+.grid2{display:grid;grid-template-columns:minmax(0,56fr) minmax(0,44fr);gap:12px}
+.grid2 .right{display:grid;gap:10px;align-content:start}
+.grid3{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+.tree{list-style:none;margin:0;padding:0}
+.tree ul{list-style:none;margin:0;padding:0 0 0 18px;border-left:2px solid var(--rule)}
+.tree li{margin:2px 0}
+.node{display:inline-block;padding:1px 8px;border-radius:7px;border:2px solid transparent;font-size:.9rem}
+.node small{color:var(--muted);font-size:.78rem;margin-left:4px}
+.node.lv{font-weight:700}
+.node.hl{background:var(--hot-soft);border-color:var(--hot)}
+.node.pick{cursor:pointer;background:#f3f8fa;border-color:var(--rule)}
+.node.pick:hover{border-color:var(--ink)}
+.node.pick.sel{background:var(--accent-soft);border-color:var(--accent)}
+.tag{font-size:.7rem;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:700;margin-right:5px}
+.quiz .item{font-size:1.35rem;font-weight:700;margin:.4rem 0 .6rem}
+.quiz .opts{display:flex;flex-wrap:wrap;gap:8px}
+.scene{background:#eaf4f8;border-radius:12px;overflow:hidden;border:2px solid var(--ink)}
+.scene svg{display:block;width:100%;height:auto}
+.bar{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin-top:10px}
+body.embed{padding:8px 12px;overflow:hidden;height:100vh}
+body.embed .lede,body.embed .note,body.embed h1{display:none}
+body.embed.notabs .tabs{display:none}
+@media (max-width:900px){.grid1,.grid2,.grid3{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>Batch Bench</h1>
+<p class="lede">A recipe is data and the equipment code never contains a recipe value. Three panels: the library and the copy a batch runs from, the step engine that walks a recipe, and the ISA-88 models that name the parts. All numbers and recipes are made up for teaching.</p>
+<div class="tabs" role="group" aria-label="Panels">
+  <button type="button" id="tab-recipe" data-p="recipe" aria-pressed="true">1. Recipe library</button>
+  <button type="button" id="tab-engine" data-p="engine" aria-pressed="false">2. Step engine</button>
+  <button type="button" id="tab-model" data-p="model" aria-pressed="false">3. ISA-88 model</button>
+</div>
+
+<!-- ===================== PANEL 1: RECIPE LIBRARY ===================== -->
+<section class="panel on" id="p-recipe" aria-label="Recipe library">
+ <div class="grid1">
+  <div class="card">
+   <h2>Library : Recipe[15]</h2>
+   <table id="libtab" aria-label="Recipe library"><thead><tr><th class="n">Index</th><th>Id</th><th>Name</th><th class="n">Steps</th></tr></thead><tbody></tbody></table>
+  </div>
+  <div class="right">
+   <div class="card">
+    <div class="row">
+     <label for="idin">Operator types Id</label>
+     <input type="text" id="idin" value="0412" maxlength="4" inputmode="numeric" aria-label="Recipe Id">
+     <button class="btn go" type="button" id="start">Start batch</button>
+     <span>Run from</span>
+     <span class="seg" role="group" aria-label="Run from"><button type="button" id="rf-copy" aria-pressed="true">Active copy</button><button type="button" id="rf-lib" aria-pressed="false">Library</button></span>
+    </div>
+    <div class="row" style="margin-top:8px">
+     <button class="btn" type="button" id="nextstep" disabled>Run next step</button>
+     <button class="btn warn" type="button" id="edit">Edit the library (milk +5.0 kg)</button>
+     <button class="btn" type="button" id="reset1">Reset</button>
+    </div>
+    <p class="mono" id="trace" style="margin:8px 0 0;font-size:.85rem;color:var(--muted);min-height:1.3em"></p>
+   </div>
+   <div class="msg" id="banner" role="status">Type an Id and start a batch.</div>
+   <div class="card">
+    <h2 id="arh">ActiveRecipe (empty)</h2>
+    <table id="steptab" aria-label="Steps of the active recipe"><thead><tr><th class="n">Step</th><th>Phase</th><th class="n">Copy target</th><th class="n">Library now</th><th class="n">Batch used</th></tr></thead><tbody></tbody></table>
+   </div>
+  </div>
+ </div>
+ <p class="note">Targets are in kilograms, stored as tenths so they fit an INT. Mix steps are seconds. Library[0..14] are the fifteen elements. The Id is not the index: the program searches the Id of each element until one matches or the array ends.</p>
+</section>
+
+<!-- ===================== PANEL 2: STEP ENGINE ===================== -->
+<section class="panel" id="p-engine" aria-label="Step engine">
+ <div class="grid2">
+  <div>
+   <div class="scene"><svg id="scene" viewBox="0 0 640 430" role="img" aria-label="A mix tank on a scale with three feed valves, an agitator and a discharge valve"></svg></div>
+   <div class="bar">
+    <label for="erec">Recipe</label>
+    <select id="erec"></select>
+    <button class="btn go" type="button" id="erun">Start</button>
+    <button class="btn" type="button" id="epause" disabled>Pause</button>
+    <button class="btn" type="button" id="ereset">Reset</button>
+    <label for="espd">Speed</label>
+    <select id="espd"><option value="1">1x</option><option value="2" selected>2x</option><option value="4">4x</option></select>
+   </div>
+   <div class="bar">
+    <label for="espill">Close weight is target minus</label>
+    <select id="espill"><option value="0">0.0 kg (ignore spill)</option><option value="1.2" selected>1.2 kg (matches the plant)</option><option value="2.5">2.5 kg (too much)</option></select>
+    <label><input type="checkbox" id="eadapt"> Adaptive spill</label>
+    <label><input type="checkbox" id="estuck"> Phase leaves Done on</label>
+   </div>
+  </div>
+  <div class="right">
+   <div class="card">
+    <h2>Engine state, StepIdx <span id="eidx" class="mono">0</span> of <span id="ecnt" class="mono">0</span></h2>
+    <div class="row" id="echips" style="gap:5px"></div>
+    <div class="row" style="margin-top:8px">
+     <span class="lamp" id="lreq"><i></i>Request</span>
+     <span class="lamp" id="lrun"><i></i>Running</span>
+     <span class="lamp" id="ldone"><i></i>Done</span>
+     <span class="mono" id="ephase" style="color:var(--muted)">phase: idle</span>
+    </div>
+    <div class="mono" id="eact" style="margin-top:6px;font-size:.88rem">ActiveStep: empty</div>
+   </div>
+   <div class="msg" id="emsg" role="status">Pick a recipe and press Start.</div>
+   <div class="row"><button class="btn warn" type="button" id="eaccept" disabled>Accept and continue</button><span class="mono" id="espillv" style="font-size:.88rem"></span></div>
+   <div class="card">
+    <h2>Report (one row per step, written at Record)</h2>
+    <table id="rep" aria-label="Report"><thead><tr><th class="n">Step</th><th>Phase</th><th class="n">Target</th><th class="n">Actual</th><th>Status</th></tr></thead><tbody></tbody></table>
+    <p class="mono" id="erun2" style="margin:6px 0 0;font-size:.85rem;color:var(--muted)">Steps the equipment ran: 0</p>
+   </div>
+  </div>
+ </div>
+ <p class="note">The scale reading wobbles for a moment after the valve closes, so the engine waits until it settles. Material still falling when the valve closes is the spill. In this animation the mix timer runs 4x faster than the clock, and the true spill is 1.2 kg for every add.</p>
+</section>
+
+<!-- ===================== PANEL 3: ISA-88 MODEL ===================== -->
+<section class="panel" id="p-model" aria-label="ISA-88 model">
+ <div class="row" style="margin-bottom:10px">
+  <label for="mprod">Product</label>
+  <select id="mprod"><option value="1">Pancake 0412</option><option value="2">Waffle 0413</option><option value="3">Crepe 0520</option></select>
+  <label for="mmix">Run it on</label>
+  <select id="mmix"><option value="1">Mixer 1</option><option value="2">Mixer 2</option></select>
+  <span class="seg" role="group" aria-label="Mode"><button type="button" id="mode-x" aria-pressed="true">Explore</button><button type="button" id="mode-s" aria-pressed="false">Sort six items</button></span>
+ </div>
+ <div class="grid3" id="m-explore">
+  <div class="card"><h2>Physical model: what the plant is</h2><ul class="tree" id="ptree"></ul></div>
+  <div class="card"><h2>Procedural model and the recipe: what is done</h2><ul class="tree" id="rtree"></ul></div>
+ </div>
+ <div class="msg" id="mmsg" style="margin-top:10px" role="status">Click a phase to see which equipment module runs it and which control module it acts on.</div>
+ <div class="card quiz" id="m-sort" style="display:none;margin-top:10px">
+  <h2>Where does it belong?</h2>
+  <div class="item" id="qitem">Mixer 2</div>
+  <div class="opts" id="qopts"></div>
+  <div class="msg" id="qmsg" style="margin-top:10px" role="status">Pick one.</div>
+  <div class="row" style="margin-top:8px"><button class="btn" type="button" id="qnext" disabled>Next item</button><span class="mono" id="qscore"></span></div>
+ </div>
+ <p class="note">Change the product and only the formula values move. Change the mixer and only the equipment bindings move. The procedure, the phases the recipe asks for, stays the same in both cases.</p>
+</section>
+</div>
+
+<script>
+(function(){
+"use strict";
+var nm=window.name||"";
+var EMBED=nm.indexOf("embed")===0;
+var ROUTE=(nm.split(":")[1]||"")||(location.hash||"").replace("#","");
+function $(id){return document.getElementById(id);}
+function h(tag,attrs,kids){var e=document.createElement(tag);for(var k in (attrs||{})){if(k==="text")e.textContent=attrs[k];else if(k==="cls")e.className=attrs[k];else e.setAttribute(k,attrs[k]);}(kids||[]).forEach(function(c){e.appendChild(c);});return e;}
+function kg(t){return (t/10).toFixed(1);}
+var MATN={0:"-",1:"flour",2:"milk",3:"eggs"};
+var PHN={1:"Add",2:"Mix",3:"Dump"};
+
+/* ------------------------------------------------------------ shared recipe data */
+function steps(fl,mi,eg,mx){
+  var s=[{ph:1,mat:1,tgt:fl,tol:5},{ph:1,mat:2,tgt:mi,tol:5}];
+  if(eg)s.push({ph:1,mat:3,tgt:eg,tol:3});
+  s.push({ph:2,mat:0,tgt:mx,tol:0});
+  s.push({ph:3,mat:0,tgt:0,tol:0});
+  return s;
+}
+var BASE=[
+ {id:"0210",name:"Biscuit",s:steps(500,150,0,30)},
+ {id:"0412",name:"Pancake",s:steps(400,250,50,20)},
+ {id:"0413",name:"Waffle",s:steps(400,200,80,25)},
+ {id:"0520",name:"Crepe",s:steps(300,350,60,15)},
+ {id:"1207",name:"Muffin",s:steps(450,180,0,30)},
+ {id:"3301",name:"Cornbread",s:steps(500,300,40,40)},
+ {id:"0610",name:"Brioche",s:steps(350,150,70,35)},
+ {id:"0715",name:"Scone",s:steps(450,160,0,20)},
+ {id:"0830",name:"Pretzel",s:steps(550,220,0,45)},
+ {id:"1010",name:"Bagel",s:steps(500,200,0,40)},
+ {id:"1111",name:"Roll",s:steps(420,210,30,25)},
+ {id:"1520",name:"Loaf",s:steps(480,260,0,35)},
+ {id:"2101",name:"Tortilla",s:steps(380,240,0,20)},
+ {id:"2850",name:"Pita",s:steps(400,230,0,25)},
+ {id:"4400",name:"Flatbread",s:steps(360,220,20,30)}
+];
+function clone(o){return JSON.parse(JSON.stringify(o));}
+
+/* ------------------------------------------------------------ PANEL 1 */
+var lib=clone(BASE), batch=null, runFrom="copy", selIdx=1;
+function renderLib(){
+  var tb=$("libtab").querySelector("tbody"); tb.innerHTML="";
+  lib.forEach(function(r,i){
+    var tr=h("tr",{}, [h("td",{cls:"n mono",text:String(i)}),h("td",{cls:"mono",text:r.id}),h("td",{text:r.name}),h("td",{cls:"n",text:String(r.s.length)})]);
+    var edited=r.s.some(function(s,k){return s.tgt!==BASE[i].s[k].tgt;});
+    if(batch&&batch.idx===i)tr.className="sel"; else if(!batch&&i===selIdx)tr.className="sel";
+    if(edited){tr.className+=" edited";tr.children[2].className="t";tr.children[2].textContent=r.name+" (edited)";}
+    tb.appendChild(tr);
+  });
+}
+function renderSteps(){
+  var tb=$("steptab").querySelector("tbody"); tb.innerHTML="";
+  if(!batch){$("arh").textContent="ActiveRecipe (empty)";return;}
+  $("arh").textContent="ActiveRecipe : Id "+batch.copy.id+", "+batch.copy.name+", StepCount "+batch.copy.s.length+(runFrom==="lib"?"   (this batch is NOT reading it)":"");
+  batch.copy.s.forEach(function(s,i){
+    var L=lib[batch.idx].s[i], used=batch.used[i];
+    var tr=h("tr",{});
+    if(i===batch.step&&batch.step<batch.copy.s.length)tr.className="cur";
+    var lt=h("td",{cls:"n mono",text:L.ph===2?L.tgt+" s":(L.ph===3?"-":kg(L.tgt))});
+    if(L.tgt!==s.tgt)lt.style.color="var(--warn)",lt.style.fontWeight="700";
+    var ut=h("td",{cls:"n mono",text:used==null?"":(s.ph===2?used+" s":(s.ph===3?"-":kg(used)))});
+    if(used!=null&&used!==s.tgt)ut.style.color="var(--bad)",ut.style.fontWeight="700";
+    tr.appendChild(h("td",{cls:"n",text:String(i+1)}));
+    tr.appendChild(h("td",{text:PHN[s.ph]+(s.mat?" "+MATN[s.mat]:"")}));
+    tr.appendChild(h("td",{cls:"n mono",text:s.ph===2?s.tgt+" s":(s.ph===3?"-":kg(s.tgt))}));
+    tr.appendChild(lt); tr.appendChild(ut);
+    tb.appendChild(tr);
+  });
+}
+function banner(text,cls){var b=$("banner");b.textContent=text;b.className="msg"+(cls?" "+cls:"");}
+function search(idStr){
+  var checked=[];
+  for(var i=0;i<lib.length;i++){
+    checked.push(lib[i].id);
+    if(lib[i].id===idStr)return {idx:i,checked:checked};
+  }
+  return {idx:-1,checked:checked};
+}
+function startBatch(){
+  var idStr=$("idin").value.trim();
+  var r=search(idStr);
+  var tr=$("trace");
+  if(r.idx<0){
+    tr.textContent="Checked Library[0].Id to Library[14].Id: no match for "+idStr+".";
+    batch=null; selIdx=-1; $("nextstep").disabled=true;
+    banner("Recipe "+idStr+" not found. The batch does not start, and nothing is copied.","bad");
+    renderLib(); renderSteps(); return;
+  }
+  var shown=r.checked.length>4?r.checked.slice(0,2).join(", ")+", ... , "+r.checked[r.checked.length-1]:r.checked.join(", ");
+  tr.textContent="Compared Id with "+shown+": match at Library["+r.idx+"]. RecipeIdx = "+r.idx+".";
+  selIdx=r.idx;
+  var rec=clone(lib[r.idx]);
+  batch={idx:r.idx,copy:rec,base:clone(lib[r.idx]),step:0,used:[],from:runFrom,mixed:false};
+  $("nextstep").disabled=false;
+  $("rf-copy").disabled=true;$("rf-lib").disabled=true;
+  banner("Batch started from "+(runFrom==="copy"?"a frozen copy":"the library")+". Run the steps, and edit the library part way through.","");
+  renderLib(); renderSteps();
+}
+function nextStep(){
+  if(!batch||batch.step>=batch.copy.s.length)return;
+  var i=batch.step;
+  var src=(runFrom==="copy")?batch.copy.s[i]:lib[batch.idx].s[i];
+  batch.used[i]=src.tgt;
+  if(src.tgt!==batch.base.s[i].tgt)batch.mixed=true;
+  batch.step++;
+  if(batch.step>=batch.copy.s.length){
+    $("nextstep").disabled=true;
+    if(batch.mixed)banner("Batch complete, and it is a mixture: some steps used the values the recipe had when the batch started, and some used the edited values. No recipe in the library ever described this batch.","bad");
+    else banner("Batch complete. Every step used the recipe as it stood when the batch started.","good");
+  }else if(batch.mixed){
+    banner("Warning: this batch has used values from two versions of recipe "+batch.copy.id+".","bad");
+  }
+  renderSteps();
+}
+function editLib(){
+  var i=(batch?batch.idx:(selIdx>=0?selIdx:1));
+  lib[i].s[1].tgt+=50;
+  renderLib();renderSteps();
+  if(batch&&batch.step<batch.copy.s.length)banner("Library["+i+"] was edited (milk is now "+kg(lib[i].s[1].tgt)+" kg) while the batch runs.","warn");
+  else banner("Library["+i+"] edited: milk is now "+kg(lib[i].s[1].tgt)+" kg.","warn");
+}
+function reset1(){
+  lib=clone(BASE);batch=null;runFrom=runFrom;selIdx=1;
+  $("rf-copy").disabled=false;$("rf-lib").disabled=false;$("nextstep").disabled=true;
+  $("trace").textContent="";banner("Type an Id and start a batch.","");
+  renderLib();renderSteps();
+}
+function setRunFrom(v){
+  runFrom=v;
+  $("rf-copy").setAttribute("aria-pressed",String(v==="copy"));
+  $("rf-lib").setAttribute("aria-pressed",String(v==="lib"));
+}
+$("start").onclick=startBatch;$("nextstep").onclick=nextStep;$("edit").onclick=editLib;$("reset1").onclick=reset1;
+$("rf-copy").onclick=function(){setRunFrom("copy");};$("rf-lib").onclick=function(){setRunFrom("lib");};
+$("idin").addEventListener("keydown",function(e){if(e.key==="Enter")startBatch();});
+
+/* ------------------------------------------------------------ PANEL 2 */
+var NS="http://www.w3.org/2000/svg";
+var svg=$("scene");
+function el(tag,attrs,parent){var e=document.createElementNS(NS,tag);for(var k in attrs){e.setAttribute(k,attrs[k]);}if(parent)parent.appendChild(e);return e;}
+var TRUE_SPILL=1.2, DT=0.02, RATE={1:10,2:10,3:5}, CAP=110;
+var E={};  /* engine state */
+var scene={};
+function buildScene(){
+  svg.innerHTML="";
+  var INK="#1c2a35";
+  el("rect",{x:0,y:0,width:640,height:430,fill:"#eaf4f8"},svg);
+  /* hoppers */
+  var xs=[110,235,360], names=["flour","milk","eggs"];
+  scene.val=[];scene.drop=[];
+  for(var i=0;i<3;i++){
+    el("path",{d:"M"+(xs[i]-45)+",30 L"+(xs[i]+45)+",30 L"+(xs[i]+14)+",92 L"+(xs[i]-14)+",92 Z",fill:"#f6e7c6",stroke:INK,"stroke-width":3},svg);
+    var t=el("text",{x:xs[i],y:62,"text-anchor":"middle","font-size":15,"font-weight":700,fill:INK},svg);t.textContent=names[i];
+    el("rect",{x:xs[i]-14,y:92,width:28,height:16,fill:"#cfd9de",stroke:INK,"stroke-width":3},svg);
+    scene.val[i]=el("rect",{x:xs[i]-12,y:110,width:24,height:12,rx:3,fill:"#c2410c",stroke:INK,"stroke-width":2},svg);
+    scene.drop[i]=el("rect",{x:xs[i]-3,y:122,width:6,height:78,fill:"#3a6fe0",opacity:0},svg);
+  }
+  /* pipe into tank */
+  /* tank */
+  el("rect",{x:60,y:200,width:360,height:170,rx:10,fill:"#ffffff",stroke:INK,"stroke-width":4},svg);
+  scene.level=el("rect",{x:64,y:366,width:352,height:0,fill:"#f3c969"},svg);
+  scene.lvlTop=el("line",{x1:64,x2:416,y1:366,y2:366,stroke:"#b88a1b","stroke-width":2},svg);
+  /* agitator */
+  scene.agit=el("g",{},svg);
+  el("line",{x1:240,y1:176,x2:240,y2:340,stroke:INK,"stroke-width":5},scene.agit);
+  scene.blade=el("g",{transform:"translate(240,330)"},scene.agit);
+  el("rect",{x:-48,y:-5,width:96,height:10,rx:4,fill:INK},scene.blade);
+  scene.motor=el("rect",{x:224,y:158,width:32,height:22,rx:5,fill:"#cfd9de",stroke:INK,"stroke-width":3},svg);
+  /* tick marks */
+  for(var m=0;m<=5;m++){var yy=366-(m*20/CAP)*166;el("line",{x1:60,x2:70,y1:yy,y2:yy,stroke:INK,"stroke-width":2},svg);var tt=el("text",{x:46,y:yy+4,"text-anchor":"end","font-size":11,fill:"#5f7280"},svg);tt.textContent=String(m*20);}
+  /* discharge */
+  el("rect",{x:230,y:370,width:20,height:30,fill:"#cfd9de",stroke:INK,"stroke-width":3},svg);
+  scene.out=el("rect",{x:218,y:398,width:44,height:14,rx:3,fill:"#c2410c",stroke:INK,"stroke-width":2},svg);
+  scene.outflow=el("rect",{x:236,y:412,width:8,height:18,fill:"#f3c969",opacity:0},svg);
+  /* scale */
+  el("rect",{x:30,y:372,width:420,height:12,rx:3,fill:"#8aa0ad",stroke:INK,"stroke-width":3},svg);
+  el("rect",{x:60,y:384,width:10,height:22,fill:"#8aa0ad"},svg);el("rect",{x:410,y:384,width:10,height:22,fill:"#8aa0ad"},svg);
+  /* readout */
+  el("rect",{x:470,y:230,width:150,height:92,rx:8,fill:"#14202a",stroke:INK,"stroke-width":4},svg);
+  var lab=el("text",{x:545,y:252,"text-anchor":"middle","font-size":13,fill:"#9fc3d4","font-weight":700},svg);lab.textContent="SCALE, kg";
+  scene.read=el("text",{x:545,y:296,"text-anchor":"middle","font-size":38,fill:"#7dffb2","font-weight":700,"font-family":"ui-monospace,Menlo,Consolas,monospace"},svg);scene.read.textContent="0.0";
+  scene.flag=el("text",{x:545,y:316,"text-anchor":"middle","font-size":12,fill:"#f3c969","font-weight":700},svg);scene.flag.textContent="";
+  /* target and close marks */
+  scene.tgtLine=el("line",{x1:60,x2:420,y1:0,y2:0,stroke:"#0f9d9a","stroke-width":2,"stroke-dasharray":"8 5",opacity:0},svg);
+  scene.tgtTxt=el("text",{x:424,y:0,"font-size":12,fill:"#0f9d9a","font-weight":700,opacity:0},svg);
+  scene.clsLine=el("line",{x1:60,x2:420,y1:0,y2:0,stroke:"#c2410c","stroke-width":2,"stroke-dasharray":"3 4",opacity:0},svg);
+  scene.clsTxt=el("text",{x:424,y:0,"font-size":12,fill:"#c2410c","font-weight":700,opacity:0},svg);
+  scene.flight=[];
+  for(var f=0;f<4;f++){scene.flight[f]=el("circle",{cx:0,cy:0,r:4,fill:"#3a6fe0",opacity:0},svg);}
+}
+function yOf(w){return 366-(Math.max(0,Math.min(CAP,w))/CAP)*166;}
+
+var STATES=["IDLE","LOAD","RUN","CHECK","RECORD","NEXT","HOLD","DONE"];
+function buildChips(){
+  var c=$("echips");c.innerHTML="";
+  STATES.forEach(function(s){c.appendChild(h("span",{cls:"chip",id:"chip-"+s,text:s[0]+s.slice(1).toLowerCase()}));});
+}
+function newEngine(keepSpill){
+  var spill=keepSpill&&E.spill!=null?E.spill:parseFloat($("espill").value);
+  E={t:0,eng:"IDLE",dwell:0,stepIdx:0,rec:null,act:null,req:0,done:0,runb:0,
+     ph:{st:"IDLE",t:0,actual:0,mixel:0,closeW:0,tgt:0,infl:0,lastActual:0},
+     w:0,spill:spill,report:[],stepsRun:0,hold:"",angle:0,flights:[],running:false,msg:"",ended:false};
+}
+function selectedRecipe(){return clone(BASE[parseInt($("erec").value,10)]);}
+function setMsg(t,c){E.msg=t;E.cls=c||"";}
+function startEngine(){
+  if(E.eng!=="IDLE"&&E.eng!=="DONE")return;
+  var keep=$("eadapt").checked&&E.eng==="DONE";
+  newEngine(keep);
+  E.rec=selectedRecipe();E.running=true;
+  E.eng="LOAD";E.dwell=0.4;
+  setMsg("Batch requested for recipe "+E.rec.id+", "+E.rec.name+". The recipe was copied to ActiveRecipe.","");
+  $("erun").disabled=true;$("epause").disabled=false;
+}
+function engineTick(){
+  var dt=DT; E.t+=dt;
+  var P=E.ph;
+  /* ---------- phase (equipment) ---------- */
+  if(P.st==="FINISHED"&&E.req===0){
+    if(!$("estuck").checked){E.done=0;P.st="IDLE";}
+  }
+  if(E.req===1&&P.st==="IDLE"&&E.act){
+    P.t=0;P.tgt=E.act.tgt;
+    if(E.act.ph===1){P.st="PRE";E.valve=E.act.mat;P.mat=E.act.mat;E.runb=1;E.stepsRun++;P.actual=0;}
+    else if(E.act.ph===2){P.st="MIX";P.mixel=0;E.runb=1;E.stepsRun++;}
+    else{P.st="DUMP";E.runb=1;E.stepsRun++;}
+  }
+  var open=0; E.agitOn=false; E.outOpen=false; E.settling=false; E.inflightNow=false;
+  switch(P.st){
+    case "PRE": P.t+=dt; if(P.t>=0.4){P.st="START";P.t=0;} break;
+    case "START": P.t+=dt; if(P.t>=0.2){P.st="FEED";P.t=0;P.closeW=wStart()+Math.max(0,P.tgt/10-E.spill);} break;
+    case "FEED": open=P.mat; E.w+=RATE[P.mat]*dt; if(E.w>=P.closeW){P.st="STOP";P.t=0;P.infl=TRUE_SPILL;} break;
+    case "STOP": P.t+=dt; E.inflightNow=true; E.w+=TRUE_SPILL*dt/0.4; if(P.t>=0.4){P.st="FINISH";P.t=0;} break;
+    case "FINISH": P.t+=dt; E.settling=true; if(P.t>=0.8){P.st="POST";P.t=0;} break;
+    case "POST": P.t+=dt; if(P.t>=0.2){P.actual=Math.round((E.w-wStart())*10)/10; P.st="FINISHED"; E.done=1; E.runb=0;} break;
+    case "MIX": E.agitOn=true; P.mixel+=dt*4; if(P.mixel>=P.tgt){P.st="FINISHED";P.actual=P.tgt;E.done=1;E.runb=0;} break;
+    case "DUMP": E.outOpen=true; E.w=Math.max(0,E.w-20*dt); if(E.w<=0.05){E.w=0;P.st="FINISHED";P.actual=0;E.done=1;E.runb=0;} break;
+  }
+  E.valveOpen=open;
+  /* ---------- engine ---------- */
+  switch(E.eng){
+    case "LOAD":
+      E.dwell-=dt; if(E.dwell<=0){
+        E.act=clone(E.rec.s[E.stepIdx]);E.stepStartW=E.w;
+        E.eng="RUN";E.req=1;
+        setMsg("Step "+(E.stepIdx+1)+": request sent to the "+PHN[E.act.ph].toLowerCase()+" phase.","");
+      } break;
+    case "RUN":
+      if(E.done===1){E.req=0;E.eng="CHECK";E.dwell=0.5;} break;
+    case "CHECK":
+      E.dwell-=dt; if(E.dwell<=0){
+        var a=E.act, err=0, status="OK";
+        if(a.ph===1){
+          err=Math.round((P.actual-a.tgt/10)*10)/10;
+          if(Math.abs(err)>a.tol/10+1e-9)status=err>0?"HIGH":"LOW";
+          if($("eadapt").checked&&Math.abs(err)>0.05){E.spill=Math.max(0,Math.round((E.spill+0.5*err)*100)/100);}
+        }
+        E.chk={status:status,err:err};
+        if(status!=="OK"){
+          E.eng="HOLD";
+          setMsg("Hold at step "+(E.stepIdx+1)+": actual "+P.actual.toFixed(1)+" kg against target "+(a.tgt/10).toFixed(1)+" kg, tolerance "+(a.tol/10).toFixed(1)+". The step is "+status+". An operator accepts it or aborts.","warn");
+        }else{E.eng="RECORD";E.dwell=0.4;}
+      } break;
+    case "HOLD": break;
+    case "RECORD":
+      E.dwell-=dt; if(E.dwell<=0){
+        var a2=E.act,st=E.chk.status;
+        E.report.push({n:E.stepIdx+1,ph:PHN[a2.ph]+(a2.mat?" "+MATN[a2.mat]:""),tgt:a2.ph===1?(a2.tgt/10).toFixed(1):(a2.ph===2?a2.tgt+" s":"-"),
+          act:a2.ph===1?P.actual.toFixed(1):(a2.ph===2?a2.tgt+" s":"-"),st:E.accepted?st+", accepted":st});
+        E.accepted=false;E.eng="NEXT";E.dwell=0.3;
+      } break;
+    case "NEXT":
+      E.dwell-=dt; if(E.dwell<=0){
+        E.stepIdx++;
+        if(E.stepIdx>=E.rec.s.length){E.eng="DONE";E.running=false;E.req=0;
+          var ran=E.stepsRun,tot=E.rec.s.length;
+          var bad=E.report.some(function(r){return r.st!=="OK";});
+          setMsg("Batch finished. The equipment ran "+ran+" of "+tot+" steps"+(ran<tot?", so the engine reported steps complete that never ran.":(bad?", and some adds were accepted out of tolerance.":", and every add was within tolerance.")),ran<tot?"bad":(bad?"warn":"good"));
+          $("erun").disabled=false;$("epause").disabled=true;
+        }else{E.eng="LOAD";E.dwell=0.3;}
+      } break;
+  }
+}
+function wStart(){return E.stepStartW||0;}
+function acceptHold(){
+  if(E.eng!=="HOLD")return;
+  E.accepted=true;E.eng="RECORD";E.dwell=0.4;setMsg("Accepted by the operator, and recorded as "+E.chk.status+".","");
+}
+var last=null,acc=0;
+function frame(ts){
+  if(last==null)last=ts;
+  var dtr=Math.min(0.1,(ts-last)/1000);last=ts;
+  if(E.running&&E.eng!=="HOLD"){
+    acc+=dtr*parseFloat($("espd").value);
+    while(acc>=DT){acc-=DT;engineTick();if(E.eng==="HOLD"||!E.running)break;}
+  }else acc=0;
+  if(E.running||E.eng==="HOLD"){E.angle+=dtr*(E.agitOn?9:0);}
+  renderEngine();
+  requestAnimationFrame(frame);
+}
+function renderEngine(){
+  if(!E.ph)return;
+  var P=E.ph;
+  STATES.forEach(function(s){var c=$("chip-"+s);c.className="chip"+(E.eng===s?(s==="HOLD"?" hold":(s==="DONE"?" done":" on")):"");});
+  $("eidx").textContent=String(E.stepIdx);$("ecnt").textContent=String(E.rec?E.rec.s.length:0);
+  $("lreq").className="lamp"+(E.req?" on":"");$("lrun").className="lamp"+(E.runb?" on":"");$("ldone").className="lamp"+(E.done?" on":"");
+  var phn={IDLE:"idle",PRE:"pre-feed",START:"feed start",FEED:"feed",STOP:"feed stop",FINISH:"feed finish (settling)",POST:"post-feed",MIX:"mixing",DUMP:"dumping",FINISHED:"finished, Done set"};
+  $("ephase").textContent="phase: "+phn[P.st];
+  $("eact").textContent=E.act?("ActiveStep: Phase "+E.act.ph+" ("+PHN[E.act.ph]+"), Material "+E.act.mat+", Target "+E.act.tgt+", Tol "+E.act.tol):"ActiveStep: empty";
+  var m=$("emsg");m.textContent=E.msg||"Pick a recipe and press Start.";m.className="msg"+(E.cls?" "+E.cls:"");
+  $("eaccept").disabled=(E.eng!=="HOLD");
+  $("espillv").textContent="Close weight = target - "+E.spill.toFixed(2)+" kg"+($("eadapt").checked?" (adapting)":"");
+  $("erun2").textContent="Steps the equipment ran: "+E.stepsRun+(E.rec?" of "+E.rec.s.length:"");
+  var tb=$("rep").querySelector("tbody");
+  if(tb.children.length!==E.report.length){
+    tb.innerHTML="";
+    E.report.forEach(function(r){var tr=h("tr",{},[h("td",{cls:"n",text:String(r.n)}),h("td",{text:r.ph}),h("td",{cls:"n mono",text:r.tgt}),h("td",{cls:"n mono",text:r.act}),h("td",{text:r.st})]);
+      if(r.st!=="OK")tr.style.color="var(--warn)";tb.appendChild(tr);});
+  }
+  /* scene */
+  var w=E.w;
+  var shown=w;
+  if(E.settling&&P.st==="FINISH"){var k=Math.exp(-P.t/0.25);shown=w+1.1*k*Math.cos(P.t*28);}
+  var y=yOf(w);
+  scene.level.setAttribute("y",y);scene.level.setAttribute("height",366-y);scene.lvlTop.setAttribute("y1",y);scene.lvlTop.setAttribute("y2",y);
+  scene.read.textContent=Math.max(0,shown).toFixed(1);
+  scene.flag.textContent=P.st==="FINISH"?"settling":(P.st==="STOP"?"in flight":(P.st==="FEED"?"feeding":""));
+  for(var i=0;i<3;i++){
+    var on=(E.valveOpen===i+1);
+    scene.val[i].setAttribute("fill",on?"#2f9e44":"#c2410c");
+    scene.drop[i].setAttribute("opacity",on?1:0);
+  }
+  scene.out.setAttribute("fill",E.outOpen?"#2f9e44":"#c2410c");scene.outflow.setAttribute("opacity",E.outOpen?1:0);
+  scene.blade.setAttribute("transform","translate(240,330) scale("+Math.cos(E.angle)+",1)");
+  scene.motor.setAttribute("fill",E.agitOn?"#2f9e44":"#cfd9de");
+  /* target and close lines for an add in progress */
+  var adding=E.act&&E.act.ph===1&&(P.st!=="IDLE"&&P.st!=="FINISHED");
+  if(adding){
+    var tw=wStart()+E.act.tgt/10, cw=wStart()+Math.max(0,E.act.tgt/10-E.spill);
+    scene.tgtLine.setAttribute("y1",yOf(tw));scene.tgtLine.setAttribute("y2",yOf(tw));scene.tgtLine.setAttribute("opacity",1);
+    scene.tgtTxt.setAttribute("y",yOf(tw)+4);scene.tgtTxt.textContent="target";scene.tgtTxt.setAttribute("opacity",1);
+    scene.clsLine.setAttribute("y1",yOf(cw));scene.clsLine.setAttribute("y2",yOf(cw));scene.clsLine.setAttribute("opacity",1);
+    scene.clsTxt.setAttribute("y",yOf(cw)+(Math.abs(yOf(cw)-yOf(tw))<14?16:4));scene.clsTxt.textContent="close";scene.clsTxt.setAttribute("opacity",1);
+  }else{scene.tgtLine.setAttribute("opacity",0);scene.tgtTxt.setAttribute("opacity",0);scene.clsLine.setAttribute("opacity",0);scene.clsTxt.setAttribute("opacity",0);}
+  /* flight droplets while valve closing */
+  var mi=P.mat?P.mat-1:0, xs=[110,235,360];
+  for(var f=0;f<4;f++){
+    if(P.st==="STOP"){
+      var ph=(P.t/0.4+f/4)%1;
+      scene.flight[f].setAttribute("cx",xs[mi]+(f%2?5:-5));scene.flight[f].setAttribute("cy",122+ph*(yOf(w)-122));scene.flight[f].setAttribute("opacity",1);
+    }else scene.flight[f].setAttribute("opacity",0);
+  }
+}
+function resetEngine(){
+  newEngine(false);
+  $("erun").disabled=false;$("epause").disabled=true;
+  var tb=$("rep").querySelector("tbody");tb.innerHTML="";
+  setMsg("Pick a recipe and press Start.","");
+}
+function togglePause(){
+  if(E.eng==="IDLE"||E.eng==="DONE")return;
+  E.running=!E.running;$("epause").textContent=E.running?"Pause":"Resume";
+}
+$("erun").onclick=startEngine;$("ereset").onclick=function(){resetEngine();$("epause").textContent="Pause";};
+$("epause").onclick=togglePause;$("eaccept").onclick=acceptHold;
+$("espill").onchange=function(){if(E.eng==="IDLE"||E.eng==="DONE"){E.spill=parseFloat($("espill").value);}else{E.spill=parseFloat($("espill").value);}};
+(function(){
+  var sel=$("erec");
+  [1,2,3].forEach(function(i){sel.appendChild(h("option",{value:String(i),text:BASE[i].id+" "+BASE[i].name}));});
+  buildScene();buildChips();newEngine(false);
+})();
+
+/* ------------------------------------------------------------ PANEL 3 */
+var PRODS={1:{id:"0412",name:"Pancake",fl:400,mi:250,eg:50,mx:20},2:{id:"0413",name:"Waffle",fl:400,mi:200,eg:80,mx:25},3:{id:"0520",name:"Crepe",fl:300,mi:350,eg:60,mx:15}};
+var MIXERS={1:{name:"Mixer 1",cap:"100 kg",n:101,pairs:{flour:["Flour feed EM","FV-101"],milk:["Milk feed EM","FV-102"],eggs:["Egg feed EM","FV-103"],mix:["Agitator EM","M-101"],dump:["Discharge EM","XV-104"]}},
+            2:{name:"Mixer 2",cap:"200 kg",n:201,pairs:{flour:["Flour feed EM","FV-201"],milk:["Milk feed EM","FV-202"],eggs:["Egg feed EM","FV-203"],mix:["Agitator EM","M-201"],dump:["Discharge EM","XV-204"]}}};
+var mselPhase=null;
+function renderModel(){
+  var pr=PRODS[$("mprod").value], mx=MIXERS[$("mmix").value];
+  var ul=$("ptree");ul.innerHTML="";
+  function li(parent,level,text,sub,hl){var l=h("li",{});var n=h("span",{cls:"node"+(hl?" hl":"")});n.appendChild(h("span",{cls:"tag",text:level}));n.appendChild(document.createTextNode(text));if(sub)n.appendChild(h("small",{text:sub}));l.appendChild(n);parent.appendChild(l);return l;}
+  var l1=li(ul,"site","Toledo plant");
+  var u1=h("ul",{});l1.appendChild(u1);
+  var l2=li(u1,"area","Batter area");var u2=h("ul",{});l2.appendChild(u2);
+  var l3=li(u2,"process cell","Batter line");var u3=h("ul",{});l3.appendChild(u3);
+  var other=(mx===MIXERS[1])?MIXERS[2]:MIXERS[1];
+  var lu=li(u3,"unit",mx.name,mx.cap,false);var u4=h("ul",{});lu.appendChild(u4);
+  var ems=[["flour","Flour feed EM"],["milk","Milk feed EM"],["eggs","Egg feed EM"],["mix","Agitator EM"],["dump","Discharge EM"]];
+  ems.forEach(function(e){
+    var hl=(mselPhase&&mselPhase.key===e[0]);
+    var le=li(u4,"equipment module",e[1],"",hl);var uc=h("ul",{});le.appendChild(uc);
+    li(uc,"control module",mx.pairs[e[0]][1],e[0]==="mix"?"motor starter":"valve",hl);
+  });
+  li(u3,"unit",other.name,"not used by this batch",false).querySelector(".node").style.opacity=.55;
+  var rt=$("rtree");rt.innerHTML="";
+  var r1=li(rt,"recipe","Master recipe "+pr.id+", "+pr.name,"header: Id, name, version");
+  var r1u=h("ul",{});r1.appendChild(r1u);
+  li(r1u,"equipment requirements","Unit class: mixer","not a particular mixer");
+  var rp=li(r1u,"procedure","Make batter");var rpu=h("ul",{});rp.appendChild(rpu);
+  var up=li(rpu,"unit procedure","Make batter in one mixer");var upu=h("ul",{});up.appendChild(upu);
+  function op(name,phases){
+    var o=li(upu,"operation",name);var ou=h("ul",{});o.appendChild(ou);
+    phases.forEach(function(p){
+      var l=h("li",{});
+      var b=h("button",{type:"button",cls:"node pick"+((mselPhase&&mselPhase.key===p.key&&mselPhase.label===p.label)?" sel":"")});
+      b.appendChild(h("span",{cls:"tag",text:"phase"}));b.appendChild(document.createTextNode(p.label));b.appendChild(h("small",{text:p.formula}));
+      b.style.font="inherit";b.style.color="inherit";b.style.textAlign="left";
+      b.onclick=function(){mselPhase=p;renderModel();phaseMsg(p,pr,mx);};
+      l.appendChild(b);ou.appendChild(l);
+    });
+  }
+  op("Charge",[{key:"flour",label:"Add flour",formula:"formula: "+kg(pr.fl)+" kg, tol 0.5"},{key:"milk",label:"Add milk",formula:"formula: "+kg(pr.mi)+" kg, tol 0.5"},{key:"eggs",label:"Add eggs",formula:"formula: "+kg(pr.eg)+" kg, tol 0.3"}]);
+  op("Mix",[{key:"mix",label:"Mix",formula:"formula: "+pr.mx+" s"}]);
+  op("Discharge",[{key:"dump",label:"Dump",formula:"formula: none"}]);
+}
+function phaseMsg(p,pr,mx){
+  var pair=mx.pairs[p.key];
+  $("mmsg").textContent=p.label+" ("+p.formula.replace("formula: ","")+") is a request from recipe "+pr.id+". On "+mx.name+" it is answered by the "+pair[0]+", which acts on "+pair[1]+". Nothing in the recipe names "+pair[1]+".";
+  $("mmsg").className="msg good";
+}
+$("mprod").onchange=function(){renderModel();if(mselPhase)phaseMsg(mselPhase,PRODS[$("mprod").value],MIXERS[$("mmix").value]);};
+$("mmix").onchange=function(){renderModel();if(mselPhase)phaseMsg(mselPhase,PRODS[$("mprod").value],MIXERS[$("mmix").value]);};
+/* sort quiz */
+var ITEMS=[["Mixer 2","phys","a unit in the physical model"],["Add flour","proc","a phase in the procedural model"],["The flour valve","phys","a control module in the physical model"],["Make pancake batter","proc","the procedure, in the procedural model"],["The Toledo plant","phys","a site in the physical model"],["The list of fifteen products","rec","a set of master recipes"]];
+var qi=0,qscore=0,qdone=false;
+function renderQ(){
+  var it=ITEMS[qi];$("qitem").textContent=it[0];
+  var o=$("qopts");o.innerHTML="";
+  [["phys","Physical model"],["proc","Procedural model"],["rec","Recipe"]].forEach(function(p){
+    var b=h("button",{type:"button",cls:"btn",text:p[1]});b.onclick=function(){answerQ(p[0],b);};o.appendChild(b);
+  });
+  $("qmsg").textContent="Pick one.";$("qmsg").className="msg";$("qnext").disabled=true;
+  $("qscore").textContent="Item "+(qi+1)+" of "+ITEMS.length+", correct so far: "+qscore;
+}
+function answerQ(a){
+  if(qdone)return;qdone=true;
+  var it=ITEMS[qi];
+  var ok=(a===it[1]);if(ok)qscore++;
+  $("qmsg").textContent=(ok?"Right. ":"Not that one. ")+it[0]+" is "+it[2]+".";
+  $("qmsg").className="msg "+(ok?"good":"bad");
+  Array.prototype.forEach.call($("qopts").children,function(b){b.disabled=true;});
+  $("qnext").disabled=false;
+  $("qscore").textContent="Item "+(qi+1)+" of "+ITEMS.length+", correct: "+qscore;
+  if(qi===ITEMS.length-1){$("qnext").textContent="Start over";}
+}
+$("qnext").onclick=function(){
+  if(qi===ITEMS.length-1){qi=0;qscore=0;$("qnext").textContent="Next item";}else qi++;
+  qdone=false;renderQ();
+};
+function setMode(m){
+  $("mode-x").setAttribute("aria-pressed",String(m==="x"));$("mode-s").setAttribute("aria-pressed",String(m==="s"));
+  $("m-explore").style.display=(m==="x")?"":"none";$("mmsg").style.display=(m==="x")?"":"none";
+  $("m-sort").style.display=(m==="s")?"":"none";
+  if(m==="s"){qdone=false;renderQ();}
+}
+$("mode-x").onclick=function(){setMode("x");};$("mode-s").onclick=function(){setMode("s");};
+
+/* ------------------------------------------------------------ tabs and routes */
+function setPanel(p){
+  if(["recipe","engine","model"].indexOf(p)<0)p="recipe";
+  ["recipe","engine","model"].forEach(function(k){
+    $("p-"+k).className="panel"+(k===p?" on":"");
+    $("tab-"+k).setAttribute("aria-pressed",String(k===p));
+  });
+  if(!EMBED){try{history.replaceState(null,"","#"+p);}catch(e){}}
+}
+Array.prototype.forEach.call(document.querySelectorAll(".tabs button"),function(b){b.onclick=function(){setPanel(b.getAttribute("data-p"));};});
+window.addEventListener("hashchange",function(){if(!EMBED)setPanel((location.hash||"").replace("#",""));});
+if(EMBED){document.body.classList.add("embed");if(ROUTE)document.body.classList.add("notabs");}
+renderLib();renderSteps();renderModel();
+setPanel(ROUTE||"recipe");
+requestAnimationFrame(frame);
+
+/* test hook, harmless in class */
+window.__bench={E:function(){return E;},tick:function(n){for(var i=0;i<n;i++){if(!E.running||E.eng==="HOLD")break;engineTick();}renderEngine();},
+  lib:function(){return lib;},batch:function(){return batch;}};
+})();
+</script>
+</body>
+</html>

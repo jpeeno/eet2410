@@ -1,0 +1,1262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scan Cycle Animator</title>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+  :root{
+    --ground:#EDEFEE; --panel:#FAFBFA; --ink:#14181D; --soft:#5A646B;
+    --rule:#C6CFD2; --rule-soft:#DFE5E6;
+    --live:#C87A00; --live-soft:#F6E6C8; --dead:#98A2A8;
+    --fault:#6E2F2A; --fault-soft:#F2E6E3;
+    --shadow:0 1px 0 rgba(20,24,29,.05), 0 8px 24px -18px rgba(20,24,29,.5);
+  }
+  @media (prefers-color-scheme: dark){
+    :root:not([data-theme="light"]){
+      --ground:#14181A; --panel:#1C2124; --ink:#E7ECEC; --soft:#98A3A8;
+      --rule:#394246; --rule-soft:#2A3134;
+      --live:#F0A63A; --live-soft:#3A2C12; --dead:#5C666B;
+      --fault:#E08C82; --fault-soft:#3A2320;
+      --shadow:0 1px 0 rgba(0,0,0,.3), 0 8px 24px -18px #000;
+    }
+  }
+  :root[data-theme="dark"]{
+    --ground:#14181A; --panel:#1C2124; --ink:#E7ECEC; --soft:#98A3A8;
+    --rule:#394246; --rule-soft:#2A3134;
+    --live:#F0A63A; --live-soft:#3A2C12; --dead:#5C666B;
+    --fault:#E08C82; --fault-soft:#3A2320;
+    --shadow:0 1px 0 rgba(0,0,0,.3), 0 8px 24px -18px #000;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--ground);color:var(--ink);
+       font-family:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+       font-size:16px;line-height:1.6;-webkit-font-smoothing:antialiased;
+       -webkit-text-size-adjust:100%;text-size-adjust:100%}
+  .wrap{max-width:1000px;margin:0 auto;padding:2.5rem 1.25rem 5rem}
+  .eyebrow{font-family:"Barlow Semi Condensed",sans-serif;font-weight:600;
+           text-transform:uppercase;letter-spacing:.14em;font-size:.8rem;color:var(--soft);margin:0 0 .4rem}
+  h1{font-family:"Barlow Semi Condensed",sans-serif;font-weight:700;font-size:2.9rem;
+     line-height:1.05;margin:0 0 .6rem;letter-spacing:-.01em;text-wrap:balance}
+  .lede{max-width:62ch;color:var(--soft);margin:0 0 2.5rem}
+  .station{background:var(--panel);border:1px solid var(--rule);border-radius:4px;
+           box-shadow:var(--shadow);margin:0 0 1.75rem;overflow:hidden}
+  .station > header{display:flex;align-items:baseline;gap:.9rem;padding:1rem 1.35rem;
+                    border-bottom:1px solid var(--rule-soft);flex-wrap:wrap}
+  .num{font-family:"IBM Plex Mono",monospace;font-size:.85rem;font-weight:600;color:var(--live);
+       letter-spacing:.06em}
+  .station h2{font-family:"Barlow Semi Condensed",sans-serif;font-weight:600;font-size:1.5rem;
+              margin:0;letter-spacing:.01em}
+  .station .sub{margin-left:auto;font-size:.85rem;color:var(--soft);text-align:right}
+  .body{padding:1.35rem}
+  .stage{width:100%;overflow-x:auto;background:var(--panel);border-radius:3px}
+  svg{display:block;margin:0 auto;max-width:100%;height:auto}
+  .controls{display:flex;flex-wrap:wrap;gap:.6rem;align-items:center;margin:1.1rem 0 0;
+            padding-top:1.1rem;border-top:1px solid var(--rule-soft)}
+  button{font-family:"Barlow Semi Condensed",sans-serif;font-weight:600;font-size:.95rem;
+         letter-spacing:.05em;text-transform:uppercase;cursor:pointer;
+         background:var(--panel);color:var(--ink);border:1.5px solid var(--rule);
+         border-radius:3px;padding:.5rem 1rem;transition:background .12s,border-color .12s}
+  button:hover{border-color:var(--live)}
+  button:focus-visible{outline:2px solid var(--live);outline-offset:2px}
+  button[aria-pressed="true"]{background:var(--live-soft);border-color:var(--live);color:var(--ink)}
+  button.press{background:var(--live-soft);border-color:var(--live)}
+  .spacer{margin-left:auto}
+  .hint{font-size:.9rem;color:var(--soft);margin:.9rem 0 0;max-width:70ch}
+  .readout{display:flex;flex-wrap:wrap;gap:1.4rem;margin:1rem 0 0;
+           font-family:"IBM Plex Mono",monospace;font-size:.9rem;font-variant-numeric:tabular-nums}
+  .readout div{display:flex;flex-direction:column;gap:.15rem}
+  .readout span:first-child{font-size:.72rem;letter-spacing:.1em;text-transform:uppercase;
+                            color:var(--soft);font-family:"Barlow Semi Condensed",sans-serif;font-weight:600}
+  .val{font-weight:600}
+  .val.on{color:var(--live)}
+  .verdict{margin:1rem 0 0;padding:.85rem 1rem;border-left:3px solid var(--rule);
+           background:var(--ground);border-radius:0 3px 3px 0;font-size:.95rem;min-height:1.5rem}
+  .verdict.bad{border-left-color:var(--fault);color:var(--fault)}
+  .verdict.good{border-left-color:var(--live)}
+  footer{margin-top:2.5rem;padding-top:1.25rem;border-top:1px solid var(--rule);
+         font-size:.85rem;color:var(--soft);max-width:70ch}
+  footer p{margin:.5rem 0}
+  .wire{stroke:var(--dead);stroke-width:3;fill:none;transition:stroke .16s}
+  .wire.hot{stroke:var(--live)}
+  .part{stroke:var(--ink);fill:none;stroke-width:2}
+  .fill{fill:var(--panel);stroke:var(--ink);stroke-width:2}
+  .lbl{font-family:"Barlow Semi Condensed",sans-serif;font-size:14px;font-weight:600;fill:var(--ink)}
+  .tiny{font-family:"IBM Plex Mono",monospace;font-size:12px;fill:var(--soft)}
+  .mono{font-family:"IBM Plex Mono",monospace;font-size:13px;fill:var(--ink)}
+  .anno{font-family:"IBM Plex Sans",sans-serif;font-size:13px;fill:var(--soft)}
+  .box{fill:var(--panel);stroke:var(--rule);stroke-width:1.5}
+  .box.active{stroke:var(--live);stroke-width:2.5;fill:var(--live-soft)}
+  .bit{fill:var(--panel);stroke:var(--ink);stroke-width:1.5;transition:fill .16s}
+  .bit.on{fill:var(--live)}
+  .lamp{fill:var(--panel);stroke:var(--ink);stroke-width:2;transition:fill .16s}
+  .lamp.on{fill:var(--live)}
+  .steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:.5rem;margin:1.1rem 0 0}
+  .step{border:1.5px solid var(--rule);border-radius:3px;padding:.55rem .7rem;font-size:.85rem;
+        line-height:1.35;transition:border-color .14s,background .14s}
+  .step.now{border-color:var(--live);background:var(--live-soft)}
+  .step b{display:block;font-family:"Barlow Semi Condensed",sans-serif;font-size:.78rem;
+          letter-spacing:.1em;text-transform:uppercase;color:var(--soft);font-weight:600}
+  .step.now b{color:var(--live)}
+  .tl{width:100%;overflow-x:auto;margin:1.1rem 0 0}
+  table.log{border-collapse:collapse;font-family:"IBM Plex Mono",monospace;font-size:.85rem;
+            width:100%;font-variant-numeric:tabular-nums}
+  table.log th{font-family:"Barlow Semi Condensed",sans-serif;font-size:.75rem;letter-spacing:.09em;
+               text-transform:uppercase;color:var(--soft);text-align:left;font-weight:600;
+               border-bottom:1.5px solid var(--rule);padding:.35rem .6rem}
+  table.log td{padding:.3rem .6rem;border-bottom:1px solid var(--rule-soft)}
+  table.log tr.miss td{color:var(--fault)}
+  table.log td.on{color:var(--live);font-weight:600}
+  .pair{display:grid;grid-template-columns:1fr 1fr;gap:1.1rem}
+  @media (max-width:720px){ .pair{grid-template-columns:1fr} }
+  .prog{border:1px solid var(--rule);border-radius:3px;overflow:hidden}
+  .prog h3{font-family:"Barlow Semi Condensed",sans-serif;font-size:1.05rem;margin:0;
+           padding:.55rem .8rem;background:var(--ground);border-bottom:1px solid var(--rule-soft);
+           letter-spacing:.02em}
+  @media (prefers-reduced-motion:reduce){ *{transition:none !important} }
+  .ctl-label{font-family:"Barlow Semi Condensed",sans-serif;font-size:.75rem;letter-spacing:.1em;
+             text-transform:uppercase;color:var(--soft);font-weight:600;margin-right:.2rem}
+  .controls.tight{border-top:none;margin-top:.5rem;padding-top:0}
+  .tscroll{overflow-x:auto;margin:1.1rem 0 0}
+  table.prog5 td.rn{width:2.2rem;color:var(--soft)}
+  table.prog5 td.res{white-space:nowrap}
+  table.prog5 tr.now td{background:var(--live-soft)}
+  table.prog5 tr.fire td.res{color:var(--live);font-weight:600}
+  .node{fill:var(--panel);stroke:var(--ink);stroke-width:2;transition:fill .16s}
+  .node.now{fill:var(--live-soft);stroke:var(--live);stroke-width:3}
+  .node.seen{stroke:var(--live)}
+  .vis{font-family:"IBM Plex Mono",monospace;font-size:12px;fill:var(--live);font-weight:600}
+  #sv5{min-width:640px}
+  @media (max-width:720px){ table.prog5 td.res{white-space:normal} }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <p class="eyebrow">EET 2410 &middot; Mechatronics I</p>
+  <h1>Scan Cycle Animator</h1>
+  <p class="lede">A PLC does not watch its inputs. It photographs them, works from the photograph,
+    and posts the answer on a board that the output terminals read later. Almost every surprising
+    thing a controller does comes from that one fact. Step through a scan, then try to break it.</p>
+
+  <!-- ============ 01 ============ -->
+  <section class="station">
+    <header>
+      <span class="num">01</span>
+      <h2>One scan, step by step</h2>
+      <span class="sub">Press Step four times to complete one scan</span>
+    </header>
+    <div class="body">
+      <div class="stage">
+        <svg id="sv1" viewBox="0 0 900 340" role="img" aria-label="A single PLC scan: field pushbutton and lamp on the left and right, input image table, program, and output image table in the middle, with the active step highlighted">
+          <!-- field: pushbutton -->
+          <text x="70" y="34" text-anchor="middle" class="lbl">FIELD</text>
+          <line x1="24" y1="86" x2="52" y2="86" class="wire" id="w-fin"/>
+          <circle cx="56" cy="86" r="4.5" class="fill"/>
+          <circle cx="90" cy="86" r="4.5" class="fill"/>
+          <line id="pb-blade" x1="56" y1="82" x2="92" y2="82" class="part" stroke-linecap="round"/>
+          <line x1="74" y1="82" x2="74" y2="68" class="part"/>
+          <line x1="94" y1="86" x2="128" y2="86" class="wire" id="w-fin2"/>
+          <text x="74" y="118" text-anchor="middle" class="tiny">PUSHBUTTON</text>
+          <text x="74" y="134" text-anchor="middle" class="tiny">I0.0</text>
+
+          <!-- field: lamp -->
+          <line x1="24" y1="248" x2="60" y2="248" class="wire" id="w-fout"/>
+          <circle id="lamp1" cx="76" cy="248" r="16" class="lamp"/>
+          <line x1="92" y1="248" x2="128" y2="248" class="wire" id="w-fout2"/>
+          <text x="76" y="290" text-anchor="middle" class="tiny">LAMP</text>
+          <text x="76" y="306" text-anchor="middle" class="tiny">Q0.0</text>
+
+          <!-- terminals -->
+          <rect x="128" y="52" width="66" height="70" rx="3" class="box" id="b-interm"/>
+          <text x="161" y="80" text-anchor="middle" class="lbl">INPUT</text>
+          <text x="161" y="98" text-anchor="middle" class="lbl">TERM</text>
+          <rect x="128" y="214" width="66" height="70" rx="3" class="box" id="b-outterm"/>
+          <text x="161" y="242" text-anchor="middle" class="lbl">OUTPUT</text>
+          <text x="161" y="260" text-anchor="middle" class="lbl">TERM</text>
+
+          <!-- input image -->
+          <rect x="246" y="46" width="180" height="82" rx="3" class="box" id="b-pii"/>
+          <text x="336" y="70" text-anchor="middle" class="lbl">INPUT IMAGE</text>
+          <text x="336" y="86" text-anchor="middle" class="tiny">process image, inputs</text>
+          <rect id="bit-pii" x="316" y="96" width="40" height="22" rx="2" class="bit"/>
+          <text x="336" y="112" text-anchor="middle" class="mono" id="t-pii">0</text>
+          <text x="270" y="112" class="tiny">I0.0</text>
+
+          <!-- output image -->
+          <rect x="246" y="208" width="180" height="82" rx="3" class="box" id="b-piq"/>
+          <text x="336" y="232" text-anchor="middle" class="lbl">OUTPUT IMAGE</text>
+          <text x="336" y="248" text-anchor="middle" class="tiny">process image, outputs</text>
+          <rect id="bit-piq" x="316" y="258" width="40" height="22" rx="2" class="bit"/>
+          <text x="336" y="274" text-anchor="middle" class="mono" id="t-piq">0</text>
+          <text x="270" y="274" class="tiny">Q0.0</text>
+
+          <!-- program -->
+          <rect x="486" y="46" width="240" height="244" rx="3" class="box" id="b-prog"/>
+          <text x="606" y="72" text-anchor="middle" class="lbl">USER PROGRAM</text>
+          <text x="606" y="88" text-anchor="middle" class="tiny">solved top to bottom</text>
+          <g id="rungwrap">
+            <line x1="516" y1="120" x2="516" y2="256" stroke="var(--rule)" stroke-width="2"/>
+            <!-- rung 1 -->
+            <line x1="516" y1="146" x2="562" y2="146" class="wire" id="r1a"/>
+            <line x1="562" y1="132" x2="562" y2="160" class="part"/>
+            <line x1="578" y1="132" x2="578" y2="160" class="part"/>
+            <line x1="578" y1="146" x2="668" y2="146" class="wire" id="r1b"/>
+            <circle cx="678" cy="146" r="10" class="part" id="r1coil"/>
+            <text x="570" y="124" text-anchor="middle" class="tiny">I0.0</text>
+            <text x="678" y="124" text-anchor="middle" class="tiny">Q0.0</text>
+            <text x="700" y="150" class="tiny">1</text>
+          </g>
+
+          <!-- flow arrows -->
+          <defs>
+            <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+              <path d="M0,0 L10,5 L0,10 z" fill="var(--dead)"/>
+            </marker>
+            <marker id="arh" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+              <path d="M0,0 L10,5 L0,10 z" fill="var(--live)"/>
+            </marker>
+          </defs>
+          <path id="a-read"  d="M196,87 h44" class="wire" marker-end="url(#ar)"/>
+          <path id="a-solve1" d="M428,100 C458,100 458,140 482,146" class="wire" marker-end="url(#ar)"/>
+          <path id="a-solve2" d="M736,146 H752 V318 H392 V298" class="wire" marker-end="url(#ar)"/>
+          <path id="a-write" d="M240,249 h-42" class="wire" marker-end="url(#ar)"/>
+
+          <text x="800" y="40" text-anchor="middle" class="lbl">SCAN</text>
+          <text x="800" y="74" text-anchor="middle" class="mono" id="t-scan" style="font-size:30px">0</text>
+          <text x="800" y="96" text-anchor="middle" class="tiny">completed</text>
+          <rect x="764" y="128" width="72" height="72" rx="36" class="box" id="b-house"/>
+          <text x="800" y="158" text-anchor="middle" class="lbl">OS</text>
+          <text x="800" y="176" text-anchor="middle" class="tiny">tasks</text>
+        </svg>
+      </div>
+
+      <div class="steps" id="steps1">
+        <div class="step" data-s="1"><b>Step 1</b>Output image to the output terminals. The lamp changes here, not when the program solved it.</div>
+        <div class="step" data-s="2"><b>Step 2</b>Input terminals to the input image. This is the photograph.</div>
+        <div class="step" data-s="3"><b>Step 3</b>Solve the program, reading the input image and writing the output image. The real terminals are untouched.</div>
+        <div class="step" data-s="4"><b>Step 4</b>Operating system tasks: communications, self&#8209;test, watchdog. Then back to step 1.</div>
+      </div>
+
+      <div class="controls">
+        <button id="s1-step">Step</button>
+        <button id="s1-run" aria-pressed="false">Run</button>
+        <button id="s1-btn" aria-pressed="false">Hold pushbutton</button>
+        <button id="s1-reset" class="spacer">Reset</button>
+      </div>
+
+      <div class="readout">
+        <div><span>Pushbutton</span><span class="val" id="ro1-pb">open</span></div>
+        <div><span>Input image I0.0</span><span class="val" id="ro1-pii">0</span></div>
+        <div><span>Output image Q0.0</span><span class="val" id="ro1-piq">0</span></div>
+        <div><span>Lamp</span><span class="val" id="ro1-lamp">off</span></div>
+      </div>
+      <p class="verdict" id="v1">Press Step. The order below is the order the Hybrid Text gives in Figure 3&#8209;9, and it is the order that matters.</p>
+      <p class="hint">Hold the pushbutton down and keep stepping. Count how many steps pass between the
+        button closing and the lamp lighting. It is never zero, and depending on where in the scan you
+        pressed, it is not always the same number.</p>
+    </div>
+  </section>
+
+  <!-- ============ 02 ============ -->
+  <section class="station">
+    <header>
+      <span class="num">02</span>
+      <h2>Press it at the wrong moment</h2>
+      <span class="sub">One scan takes 400&#8239;ms here.<br>A real one is well under a millisecond.</span>
+    </header>
+    <div class="body">
+      <div class="stage">
+        <svg id="sv2" viewBox="0 0 900 200" role="img" aria-label="A rotating scan indicator with a physical pushbutton and lamp, showing where in the scan a button press lands">
+          <circle cx="150" cy="100" r="66" fill="none" stroke="var(--rule)" stroke-width="14"/>
+          <circle id="dial" cx="150" cy="100" r="66" fill="none" stroke="var(--live)" stroke-width="14"
+                  stroke-dasharray="103.7 311" stroke-linecap="butt" transform="rotate(-90 150 100)"/>
+          <text x="150" y="94" text-anchor="middle" class="lbl" id="t2-step">STEP 1</text>
+          <text x="150" y="116" text-anchor="middle" class="tiny" id="t2-stepname">write outputs</text>
+
+          <text x="300" y="46" class="lbl">PHYSICAL PUSHBUTTON</text>
+          <circle id="pb2" cx="322" cy="96" r="22" class="lamp"/>
+          <text x="356" y="102" class="tiny" id="t2-pb">open</text>
+
+          <text x="300" y="146" class="lbl">INPUT IMAGE I0.0</text>
+          <rect id="bit2-pii" x="300" y="158" width="34" height="22" rx="2" class="bit"/>
+          <text x="317" y="174" text-anchor="middle" class="mono" id="t2-pii">0</text>
+
+          <text x="560" y="46" class="lbl">LAMP Q0.0</text>
+          <circle id="lamp2" cx="582" cy="96" r="22" class="lamp"/>
+          <text x="616" y="102" class="tiny" id="t2-lamp">off</text>
+
+          <text x="560" y="146" class="lbl">OUTPUT IMAGE Q0.0</text>
+          <rect id="bit2-piq" x="560" y="158" width="34" height="22" rx="2" class="bit"/>
+          <text x="577" y="174" text-anchor="middle" class="mono" id="t2-piq">0</text>
+
+          <text x="760" y="46" class="lbl">SCAN</text>
+          <text x="760" y="88" class="mono" id="t2-scan" style="font-size:30px">0</text>
+        </svg>
+      </div>
+
+      <div class="controls">
+        <button id="s2-run" aria-pressed="true">Pause</button>
+        <button id="s2-hold">Hold pushbutton</button>
+        <button id="s2-tap">Quick tap (120&#8239;ms)</button>
+        <button id="s2-clear" class="spacer">Clear log</button>
+      </div>
+
+      <div class="tl">
+        <table class="log">
+          <thead><tr><th>Event</th><th>Happened at</th><th>Seen by the input image</th><th>Reached the lamp</th></tr></thead>
+          <tbody id="log2"><tr><td colspan="4" style="color:var(--soft)">No presses yet. Hold the button, then try a quick tap.</td></tr></tbody>
+        </table>
+      </div>
+      <p class="verdict" id="v2">The scan is running. Press the button whenever you like and watch where it lands.</p>
+      <p class="hint">The quick tap lasts 120&#8239;ms against a 400&#8239;ms scan. Sometimes it works and
+        sometimes the controller never sees it at all, and which one you get depends entirely on where in
+        the scan your thumb happened to land. This is the reason a real machine uses a latching input,
+        an interrupt, or a high&#8209;speed counter for anything short, and it is the reason your program
+        cannot be trusted to catch a bounce.</p>
+    </div>
+  </section>
+
+  <!-- ============ 03 ============ -->
+  <section class="station">
+    <header>
+      <span class="num">03</span>
+      <h2>Rung order changes the answer</h2>
+      <span class="sub">Same two rungs, swapped</span>
+    </header>
+    <div class="body">
+      <div class="pair">
+        <div class="prog">
+          <h3>Program A</h3>
+          <svg id="svA" viewBox="0 0 380 170" role="img" aria-label="Program A: rung 1 sets M0.0 from I0.0, rung 2 sets Q0.0 from M0.0">
+            <line x1="24" y1="30" x2="24" y2="140" stroke="var(--rule)" stroke-width="2"/>
+            <g id="A1">
+              <rect x="14" y="34" width="352" height="46" rx="3" fill="none" stroke="none" class="hl"/>
+              <line x1="24" y1="56" x2="86" y2="56" class="wire" id="A1a"/>
+              <line x1="86" y1="42" x2="86" y2="70" class="part"/>
+              <line x1="102" y1="42" x2="102" y2="70" class="part"/>
+              <line x1="102" y1="56" x2="300" y2="56" class="wire" id="A1b"/>
+              <circle cx="312" cy="56" r="10" class="part" id="A1c"/>
+              <text x="94" y="34" text-anchor="middle" class="tiny">I0.0</text>
+              <text x="312" y="34" text-anchor="middle" class="tiny">M0.0</text>
+              <text x="340" y="60" class="tiny">1</text>
+            </g>
+            <g id="A2">
+              <line x1="24" y1="116" x2="86" y2="116" class="wire" id="A2a"/>
+              <line x1="86" y1="102" x2="86" y2="130" class="part"/>
+              <line x1="102" y1="102" x2="102" y2="130" class="part"/>
+              <line x1="102" y1="116" x2="300" y2="116" class="wire" id="A2b"/>
+              <circle cx="312" cy="116" r="10" class="part" id="A2c"/>
+              <text x="94" y="94" text-anchor="middle" class="tiny">M0.0</text>
+              <text x="312" y="94" text-anchor="middle" class="tiny">Q0.0</text>
+              <text x="340" y="120" class="tiny">2</text>
+            </g>
+            <rect id="Ahl" x="12" y="32" width="356" height="48" rx="3" fill="none" stroke="var(--live)" stroke-width="2" opacity="0"/>
+          </svg>
+        </div>
+        <div class="prog">
+          <h3>Program B</h3>
+          <svg id="svB" viewBox="0 0 380 170" role="img" aria-label="Program B: rung 1 sets Q0.0 from M0.0, rung 2 sets M0.0 from I0.0">
+            <line x1="24" y1="30" x2="24" y2="140" stroke="var(--rule)" stroke-width="2"/>
+            <g id="B1">
+              <line x1="24" y1="56" x2="86" y2="56" class="wire" id="B1a"/>
+              <line x1="86" y1="42" x2="86" y2="70" class="part"/>
+              <line x1="102" y1="42" x2="102" y2="70" class="part"/>
+              <line x1="102" y1="56" x2="300" y2="56" class="wire" id="B1b"/>
+              <circle cx="312" cy="56" r="10" class="part" id="B1c"/>
+              <text x="94" y="34" text-anchor="middle" class="tiny">M0.0</text>
+              <text x="312" y="34" text-anchor="middle" class="tiny">Q0.0</text>
+              <text x="340" y="60" class="tiny">1</text>
+            </g>
+            <g id="B2">
+              <line x1="24" y1="116" x2="86" y2="116" class="wire" id="B2a"/>
+              <line x1="86" y1="102" x2="86" y2="130" class="part"/>
+              <line x1="102" y1="102" x2="102" y2="130" class="part"/>
+              <line x1="102" y1="116" x2="300" y2="116" class="wire" id="B2b"/>
+              <circle cx="312" cy="116" r="10" class="part" id="B2c"/>
+              <text x="94" y="94" text-anchor="middle" class="tiny">I0.0</text>
+              <text x="312" y="94" text-anchor="middle" class="tiny">M0.0</text>
+              <text x="340" y="120" class="tiny">2</text>
+            </g>
+            <rect id="Bhl" x="12" y="32" width="356" height="48" rx="3" fill="none" stroke="var(--live)" stroke-width="2" opacity="0"/>
+          </svg>
+        </div>
+      </div>
+
+      <div class="controls">
+        <button id="s3-step">Step one rung</button>
+        <button id="s3-scan">Run one whole scan</button>
+        <button id="s3-btn" aria-pressed="false">Close I0.0</button>
+        <button id="s3-reset" class="spacer">Reset</button>
+      </div>
+
+      <div class="readout">
+        <div><span>I0.0</span><span class="val" id="ro3-i">0</span></div>
+        <div><span>A: M0.0</span><span class="val" id="ro3-am">0</span></div>
+        <div><span>A: Q0.0</span><span class="val" id="ro3-aq">0</span></div>
+        <div><span>B: M0.0</span><span class="val" id="ro3-bm">0</span></div>
+        <div><span>B: Q0.0</span><span class="val" id="ro3-bq">0</span></div>
+        <div><span>Extra scans of delay</span><span class="val" id="ro3-n">&ndash;</span></div>
+      </div>
+      <p class="verdict" id="v3">Close I0.0, then run one whole scan and compare the two outputs.</p>
+      <p class="hint">Both programs are correct in the sense that they eventually do the same thing.
+        Program B just gets there a scan later, every time, because rung 1 reads a bit that rung 2
+        has not written yet. Stack four of these on top of each other and your output is four scans
+        behind the input, which on a fast machine is the difference between catching a part and
+        missing it. When a reviewer asks why your rungs are in that order, this is the answer they
+        are looking for.</p>
+    </div>
+  </section>
+
+  <!-- ============ 04 ============ -->
+  <section class="station">
+    <header>
+      <span class="num">04</span>
+      <h2>Same output, two rungs</h2>
+      <span class="sub">Two rungs, one coil address</span>
+    </header>
+    <div class="body">
+      <div class="prog">
+        <h3>Program</h3>
+        <svg id="sv4" viewBox="0 0 620 200" role="img" aria-label="A program with two rungs that both write Q0.0: rung 1 from I0.0, rung 2 from I0.1, both landing in one output image bit">
+          <line x1="24" y1="30" x2="24" y2="140" stroke="var(--rule)" stroke-width="2"/>
+          <g id="C1">
+            <line x1="24" y1="56" x2="86" y2="56" class="wire" id="C1a"/>
+            <line x1="86" y1="42" x2="86" y2="70" class="part"/>
+            <line x1="102" y1="42" x2="102" y2="70" class="part"/>
+            <line x1="102" y1="56" x2="300" y2="56" class="wire" id="C1b"/>
+            <circle cx="312" cy="56" r="10" class="part" id="C1coil"/>
+            <text x="94" y="34" text-anchor="middle" class="tiny">I0.0</text>
+            <text x="312" y="34" text-anchor="middle" class="tiny">Q0.0</text>
+            <text x="340" y="60" class="tiny">1</text>
+          </g>
+          <g id="C2">
+            <line x1="24" y1="116" x2="86" y2="116" class="wire" id="C2a"/>
+            <line x1="86" y1="102" x2="86" y2="130" class="part"/>
+            <line x1="102" y1="102" x2="102" y2="130" class="part"/>
+            <line x1="102" y1="116" x2="300" y2="116" class="wire" id="C2b"/>
+            <circle cx="312" cy="116" r="10" class="part" id="C2coil"/>
+            <text x="94" y="94" text-anchor="middle" class="tiny">I0.1</text>
+            <text x="312" y="94" text-anchor="middle" class="tiny">Q0.0</text>
+            <text x="340" y="120" class="tiny">2</text>
+          </g>
+          <rect id="C4hl" x="12" y="32" width="356" height="48" rx="3" fill="none" stroke="var(--live)" stroke-width="2" opacity="0"/>
+
+          <path id="a4-w1" d="M322,56 C400,56 400,84 470,88" class="wire" marker-end="url(#ar)"/>
+          <path id="a4-w2" d="M322,116 C400,116 400,88 470,88" class="wire" marker-end="url(#ar)"/>
+
+          <rect x="470" y="66" width="140" height="72" rx="3" class="box" id="b4-piq"/>
+          <text x="540" y="88" text-anchor="middle" class="lbl">OUTPUT IMAGE</text>
+          <text x="540" y="102" text-anchor="middle" class="tiny">one bit, two writers</text>
+          <rect id="bit4-piq" x="520" y="110" width="40" height="22" rx="2" class="bit"/>
+          <text x="540" y="126" text-anchor="middle" class="mono" id="t4-piq">0</text>
+          <text x="480" y="126" class="tiny">Q0.0</text>
+        </svg>
+      </div>
+
+      <div class="controls">
+        <button id="s4-i0" aria-pressed="false">Close I0.0</button>
+        <button id="s4-i1" aria-pressed="false">Close I0.1</button>
+        <button id="s4-step">Step one rung</button>
+        <button id="s4-scan">Run one whole scan</button>
+        <button id="s4-reset" class="spacer">Reset</button>
+      </div>
+
+      <div class="readout">
+        <div><span>I0.0</span><span class="val" id="ro4-i0">0</span></div>
+        <div><span>I0.1</span><span class="val" id="ro4-i1">0</span></div>
+        <div><span>Rung 1 wants Q0.0</span><span class="val" id="ro4-r1">0</span></div>
+        <div><span>Rung 2 wants Q0.0</span><span class="val" id="ro4-r2">0</span></div>
+        <div><span>Output image Q0.0</span><span class="val" id="ro4-q">0</span></div>
+        <div><span>Last rung to write it</span><span class="val" id="ro4-last">&ndash;</span></div>
+      </div>
+      <p class="verdict" id="v4">Close I0.0 only, then step through one whole scan and watch Q0.0.</p>
+      <p class="hint">Both rungs are legal ladder logic by themselves. The trouble is they share a coil
+        address. Whichever one solves last in the scan is the one whose answer survives in the output
+        image when step 1 comes around, no matter what the other rung decided a moment earlier. Set
+        I0.0 and I0.1 to disagree and step through: rung 1's answer for Q0.0 is thrown away the instant
+        rung 2 solves. Some platforms and some project standards will flag two coils on the same
+        address as a build error before you ever get to run it, and this is exactly why: the scan does
+        not merge the two answers or complain about the conflict on its own, it just keeps the last
+        one. This is the failure waiting in the traffic light lab, where it is easy to write a separate
+        rung for each light color and forget that two of them can end up aimed at the same output.</p>
+    </div>
+  </section>
+
+  <!-- ============ 05 ============ -->
+  <section class="station">
+    <header>
+      <span class="num">05</span>
+      <h2>One press, several transitions</h2>
+      <span class="sub">A state machine, rung by rung</span>
+    </header>
+    <div class="body">
+      <div class="prog">
+        <h3>Five-step sequencer: one Step button, one pulse bit</h3>
+        <div class="stage">
+        <svg id="sv5" viewBox="0 0 900 190" role="img" aria-label="A ring of five steps: Home, Lower, Grip, Raise, Swing, with an arrow from each to the next and one from Swing back to Home. The active step is highlighted and the steps passed through during the current scan are numbered.">
+        </svg>
+        </div>
+      </div>
+      <p class="hint" style="margin-top:.6rem">Numbers under a step show the order the machine passed through it in the
+        current scan. 0 is where the scan started.</p>
+
+      <div class="tscroll">
+        <table class="log prog5" aria-label="The program, in the order the controller solves it">
+          <thead><tr><th>Rung</th><th>Logic</th><th>This scan</th></tr></thead>
+          <tbody id="tb5"></tbody>
+        </table>
+      </div>
+
+      <div class="controls">
+        <button id="s5-btn" aria-pressed="false">Close Step_PB</button>
+        <button id="s5-step">Step one rung</button>
+        <button id="s5-scan">Run one whole scan</button>
+        <button id="s5-reset" class="spacer">Reset</button>
+      </div>
+      <div class="controls tight">
+        <span class="ctl-label">Transition rungs</span>
+        <button id="s5-low" aria-pressed="true">Lowest source first</button>
+        <button id="s5-high" aria-pressed="false">Highest source first</button>
+        <button id="s5-snap" aria-pressed="false">Snapshot State</button>
+      </div>
+      <div class="controls tight">
+        <span class="ctl-label">Machine is at</span>
+        <button id="s5-at-0" aria-pressed="true">Home</button>
+        <button id="s5-at-1" aria-pressed="false">Lower</button>
+        <button id="s5-at-2" aria-pressed="false">Grip</button>
+        <button id="s5-at-3" aria-pressed="false">Raise</button>
+        <button id="s5-at-4" aria-pressed="false">Swing</button>
+      </div>
+
+      <div class="readout">
+        <div><span>Step_PB</span><span class="val" id="ro5-pb">0</span></div>
+        <div><span>Step_Pulse</span><span class="val" id="ro5-pulse">0</span></div>
+        <div><span>State</span><span class="val" id="ro5-state">0 Home</span></div>
+        <div><span>PrevState</span><span class="val" id="ro5-prev">&ndash;</span></div>
+        <div><span>Transitions this scan</span><span class="val" id="ro5-fired">&ndash;</span></div>
+        <div><span>Cyl_Down</span><span class="val" id="ro5-cd">0</span></div>
+        <div><span>Grip</span><span class="val" id="ro5-gr">0</span></div>
+        <div><span>Swing</span><span class="val" id="ro5-sw">0</span></div>
+      </div>
+      <p class="verdict" id="v5">The machine is at Home. Close Step_PB, then run one whole scan with the transition rungs lowest source first.</p>
+      <p class="hint">This is the program from the Exercise 1 start file. Try it in this order. With the machine at
+        Home and the rungs lowest source first, close Step_PB and run one scan: five transitions fire from one
+        press and the machine ends where it began. Switch to highest source first and repeat: one step. Now
+        place the machine at Swing and run a scan: the Swing to Home rung writes Home, and the Home to Lower
+        rung below it sees Home and the pulse, so the machine lands on Lower and skips Home. Turn on the
+        snapshot and try both orders from every step. Each press moves the machine one step, whatever the
+        order, because every transition tests PrevState, which cannot change during the scan.
+        Step_PB is a toggle: while it stays closed the one-shot passes only the first scan of the press.</p>
+    </div>
+  </section>
+
+  <footer>
+    <p>Built for EET 2410 Mechatronics I at the University of Toledo. The four&#8209;step order comes from
+      the Hybrid Text, Figure 3&#8209;9. Real controllers add more to step 4 and some let you interrupt
+      the loop entirely, but the read&#8209;solve&#8209;write structure is the same on every platform in this
+      course.</p>
+    <p>Scan times here are slowed down to something a human can watch. A CPU 1214C or a CompactLogix
+      L16ER running a program this size scans in well under a millisecond. Both controllers will
+      report their actual scan time to you, and you should look at it.</p>
+  </footer>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  var $ = function(id){ return document.getElementById(id); };
+  var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  /* ---------------- Station 1 ---------------- */
+  var s1 = { step:0, scan:0, pb:false, pii:0, piq:0, term:0, running:null, pressAt:null };
+
+  var STEPNAMES = ["write outputs","read inputs","solve program","OS tasks"];
+
+  function s1paint(msg, kind){
+    $("pb-blade").setAttribute("y1", s1.pb ? 86 : 82);
+    $("pb-blade").setAttribute("y2", s1.pb ? 86 : 82);
+
+    $("bit-pii").classList.toggle("on", s1.pii === 1);
+    $("bit-piq").classList.toggle("on", s1.piq === 1);
+    $("t-pii").textContent = s1.pii;
+    $("t-piq").textContent = s1.piq;
+    $("lamp1").classList.toggle("on", s1.term === 1);
+    $("t-scan").textContent = s1.scan;
+
+    /* incoming field wire is live whenever the button is held */
+    ["w-fin","w-fin2"].forEach(function(id){ $(id).classList.toggle("hot", s1.pb); });
+    ["w-fout","w-fout2"].forEach(function(id){ $(id).classList.toggle("hot", s1.term === 1); });
+
+    /* rung power flow follows the input image, which is the whole point */
+    $("r1a").classList.add("hot");
+    $("r1b").classList.toggle("hot", s1.pii === 1);
+    $("r1coil").setAttribute("stroke", s1.piq === 1 ? "var(--live)" : "var(--ink)");
+    $("r1coil").setAttribute("stroke-width", s1.piq === 1 ? 3 : 2);
+
+    /* highlight whichever block the current step touches */
+    var boxes = {1:["b-piq","b-outterm"], 2:["b-interm","b-pii"], 3:["b-prog"], 4:["b-house"]};
+    ["b-pii","b-piq","b-prog","b-house","b-interm","b-outterm"].forEach(function(id){
+      $(id).classList.remove("active");
+    });
+    var arrows = {1:["a-write"], 2:["a-read"], 3:["a-solve1","a-solve2"], 4:[]};
+    ["a-read","a-write","a-solve1","a-solve2"].forEach(function(id){ $(id).classList.remove("hot");
+      $(id).setAttribute("marker-end","url(#ar)"); });
+    if(s1.step > 0){
+      (boxes[s1.step]||[]).forEach(function(id){ $(id).classList.add("active"); });
+      (arrows[s1.step]||[]).forEach(function(id){ $(id).classList.add("hot");
+        $(id).setAttribute("marker-end","url(#arh)"); });
+    }
+    Array.prototype.forEach.call(document.querySelectorAll("#steps1 .step"), function(el){
+      el.classList.toggle("now", Number(el.getAttribute("data-s")) === s1.step);
+    });
+
+    $("ro1-pb").textContent = s1.pb ? "closed" : "open";
+    $("ro1-pb").className = "val" + (s1.pb ? " on" : "");
+    $("ro1-pii").textContent = s1.pii;  $("ro1-pii").className = "val" + (s1.pii ? " on" : "");
+    $("ro1-piq").textContent = s1.piq;  $("ro1-piq").className = "val" + (s1.piq ? " on" : "");
+    $("ro1-lamp").textContent = s1.term ? "on" : "off";
+    $("ro1-lamp").className = "val" + (s1.term ? " on" : "");
+
+    if(msg !== undefined){
+      $("v1").textContent = msg;
+      $("v1").className = "verdict" + (kind ? " " + kind : "");
+    }
+  }
+
+  function s1advance(){
+    s1.step = s1.step === 4 ? 1 : s1.step + 1;
+    var msg, kind = "";
+    if(s1.step === 1){
+      s1.scan += 1;
+      var was = s1.term;
+      s1.term = s1.piq;
+      if(was !== s1.term){
+        msg = "Step 1. The output image went to the terminals and the lamp just " +
+              (s1.term ? "lit" : "went out") + ". Note that the program decided this during the previous scan.";
+        kind = "good";
+        if(s1.pressAt !== null && s1.term === 1){
+          msg += " That took " + (s1.scan - s1.pressAt) + " scan" +
+                 ((s1.scan - s1.pressAt) === 1 ? "" : "s") + " from the moment you closed the button.";
+          s1.pressAt = null;
+        }
+      } else {
+        msg = "Step 1. Output image copied to the terminals. Nothing changed, so nothing moved.";
+      }
+    } else if(s1.step === 2){
+      var before = s1.pii;
+      s1.pii = s1.pb ? 1 : 0;
+      msg = before !== s1.pii
+        ? "Step 2. The controller photographed the input terminals and I0.0 in the input image is now " +
+          s1.pii + ". Everything from here on works from the photograph, not from the button."
+        : "Step 2. Input terminals photographed into the input image. I0.0 is still " + s1.pii + ".";
+      kind = before !== s1.pii ? "good" : "";
+    } else if(s1.step === 3){
+      var beforeQ = s1.piq;
+      s1.piq = s1.pii;
+      msg = "Step 3. The rung is solved against the input image and the result is written to the output " +
+            "image. Q0.0 in the image is now " + s1.piq + ". The lamp has not moved, because nothing has " +
+            "touched the output terminals yet.";
+      if(beforeQ !== s1.piq){ kind = "good"; }
+    } else {
+      msg = "Step 4. Communications, self\u2011test, the watchdog. Then the loop starts over at step 1, " +
+            "which is where the output image finally reaches the terminals.";
+    }
+    s1paint(msg, kind);
+  }
+
+  $("s1-step").addEventListener("click", function(){ s1advance(); });
+  $("s1-btn").addEventListener("click", function(){
+    s1.pb = !s1.pb;
+    this.setAttribute("aria-pressed", s1.pb);
+    this.textContent = s1.pb ? "Release pushbutton" : "Hold pushbutton";
+    if(s1.pb){ s1.pressAt = s1.scan; }
+    s1paint(s1.pb
+      ? "Button held. Nothing at all has happened inside the controller yet. It will not notice until step 2 comes round."
+      : "Button released. Same again: the input image still says 1 until the next step 2.", "");
+  });
+  $("s1-run").addEventListener("click", function(){
+    if(s1.running){ clearInterval(s1.running); s1.running = null;
+      this.setAttribute("aria-pressed","false"); this.textContent = "Run"; }
+    else { s1.running = setInterval(s1advance, reduce ? 1400 : 850);
+      this.setAttribute("aria-pressed","true"); this.textContent = "Pause"; }
+  });
+  $("s1-reset").addEventListener("click", function(){
+    if(s1.running){ clearInterval(s1.running); s1.running = null;
+      $("s1-run").setAttribute("aria-pressed","false"); $("s1-run").textContent = "Run"; }
+    s1 = { step:0, scan:0, pb:false, pii:0, piq:0, term:0, running:null, pressAt:null };
+    $("s1-btn").setAttribute("aria-pressed","false");
+    $("s1-btn").textContent = "Hold pushbutton";
+    s1paint("Reset. Press Step to begin a scan.", "");
+  });
+  s1paint();
+
+  /* ---------------- Station 2 ---------------- */
+  var SCAN_MS = 400, STEP_MS = SCAN_MS / 4;
+  var s2 = { running:true, step:0, scan:0, pb:false, pii:0, piq:0, term:0,
+             timer:null, pending:null, rows:[], tapTimer:null };
+
+  function s2paint(){
+    $("pb2").classList.toggle("on", s2.pb);
+    $("t2-pb").textContent = s2.pb ? "closed" : "open";
+    $("bit2-pii").classList.toggle("on", s2.pii === 1);
+    $("t2-pii").textContent = s2.pii;
+    $("bit2-piq").classList.toggle("on", s2.piq === 1);
+    $("t2-piq").textContent = s2.piq;
+    $("lamp2").classList.toggle("on", s2.term === 1);
+    $("t2-lamp").textContent = s2.term ? "on" : "off";
+    $("t2-scan").textContent = s2.scan;
+    $("t2-step").textContent = "STEP " + (s2.step + 1);
+    $("t2-stepname").textContent = STEPNAMES[s2.step];
+    var circ = 2 * Math.PI * 66;
+    var seg = circ / 4;
+    $("dial").setAttribute("stroke-dasharray", seg.toFixed(1) + " " + (circ - seg).toFixed(1));
+    $("dial").setAttribute("transform", "rotate(" + (-90 + s2.step * 90) + " 150 100)");
+  }
+
+  function s2log(){
+    var tb = $("log2");
+    if(!s2.rows.length){
+      tb.innerHTML = '<tr><td colspan="4" style="color:var(--soft)">No presses yet. ' +
+                     'Hold the button, then try a quick tap.</td></tr>';
+      return;
+    }
+    tb.innerHTML = s2.rows.slice(-6).map(function(r){
+      return '<tr class="' + (r.missed ? "miss" : "") + '">' +
+             "<td>" + r.what + "</td><td>" + r.at + "</td><td>" + r.seen + "</td><td>" + r.out + "</td></tr>";
+    }).join("");
+  }
+
+  function s2tick(){
+    s2.step = (s2.step + 1) % 4;
+    if(s2.step === 0){
+      s2.scan += 1;
+      s2.term = s2.piq;
+      if(s2.pending && s2.pending.out === null && s2.pending.seenScan !== null && s2.term === 1){
+        s2.pending.out = "scan " + s2.scan + ", step 1";
+        s2.pending.row.out = s2.pending.out;
+        s2.pending = null;
+        s2log();
+      }
+    } else if(s2.step === 1){
+      var before = s2.pii;
+      s2.pii = s2.pb ? 1 : 0;
+      if(s2.pending && s2.pending.seenScan === null && s2.pii === 1){
+        s2.pending.seenScan = s2.scan;
+        s2.pending.row.seen = "scan " + s2.scan + ", step 2";
+        s2log();
+      }
+      if(before !== s2.pii){ /* nothing extra */ }
+    } else if(s2.step === 2){
+      s2.piq = s2.pii;
+    }
+    s2paint();
+  }
+
+  function s2start(){
+    if(s2.timer){ return; }
+    s2.timer = setInterval(s2tick, reduce ? STEP_MS * 2 : STEP_MS);
+  }
+  function s2stop(){ clearInterval(s2.timer); s2.timer = null; }
+
+  function s2press(kind){
+    var row = { what: kind, at: "scan " + s2.scan + ", step " + (s2.step + 1),
+                seen: "not yet", out: "not yet", missed:false };
+    s2.rows.push(row);
+    s2.pending = { row: row, seenScan: null, out: null };
+    s2log();
+  }
+
+  $("s2-hold").addEventListener("click", function(){
+    s2.pb = !s2.pb;
+    this.textContent = s2.pb ? "Release pushbutton" : "Hold pushbutton";
+    this.classList.toggle("press", s2.pb);
+    if(s2.pb){
+      s2press("Held press");
+      $("v2").textContent = "Held. Watch the log fill in. Which step were you on when you pressed?";
+      $("v2").className = "verdict";
+    }
+    s2paint();
+  });
+
+  $("s2-tap").addEventListener("click", function(){
+    if(s2.tapTimer){ return; }
+    s2.pb = true;
+    s2press("Quick tap");
+    var tapRow = s2.rows[s2.rows.length - 1];
+    var tapPending = s2.pending;
+    s2paint();
+    s2.tapTimer = setTimeout(function(){
+      s2.pb = false;
+      s2.tapTimer = null;
+      s2paint();
+      setTimeout(function(){
+        if(tapPending.seenScan === null){
+          tapRow.seen = "never";
+          tapRow.out = "never";
+          tapRow.missed = true;
+          if(s2.pending === tapPending){ s2.pending = null; }
+          s2log();
+          $("v2").textContent = "The controller never saw it. Your thumb was down and up again entirely " +
+            "between two input reads, so as far as the program is concerned the button was never pressed. " +
+            "Try the tap a few more times and you will get both outcomes.";
+          $("v2").className = "verdict bad";
+        } else {
+          $("v2").textContent = "Caught it. The tap happened to be down when step 2 came round. " +
+            "Nothing about your program made that happen, and nothing about your program would have " +
+            "saved you if it had not.";
+          $("v2").className = "verdict good";
+        }
+      }, STEP_MS * 1.2);
+    }, reduce ? 240 : 120);
+  });
+
+  $("s2-run").addEventListener("click", function(){
+    s2.running = !s2.running;
+    this.setAttribute("aria-pressed", s2.running);
+    this.textContent = s2.running ? "Pause" : "Run";
+    if(s2.running){ s2start(); } else { s2stop(); }
+  });
+  $("s2-clear").addEventListener("click", function(){
+    s2.rows = []; s2.pending = null; s2log();
+    $("v2").textContent = "Log cleared.";
+    $("v2").className = "verdict";
+  });
+
+  s2paint(); s2log(); s2start();
+
+  /* ---------------- Station 3 ---------------- */
+  var s3 = { i:0, A:{m:0,q:0}, B:{m:0,q:0}, rung:0, scan:0, closedAt:null, doneA:null, doneB:null };
+
+  function s3paint(msg, kind){
+    $("ro3-i").textContent = s3.i;   $("ro3-i").className  = "val" + (s3.i ? " on" : "");
+    $("ro3-am").textContent = s3.A.m; $("ro3-am").className = "val" + (s3.A.m ? " on" : "");
+    $("ro3-aq").textContent = s3.A.q; $("ro3-aq").className = "val" + (s3.A.q ? " on" : "");
+    $("ro3-bm").textContent = s3.B.m; $("ro3-bm").className = "val" + (s3.B.m ? " on" : "");
+    $("ro3-bq").textContent = s3.B.q; $("ro3-bq").className = "val" + (s3.B.q ? " on" : "");
+
+    $("A1b").classList.toggle("hot", s3.i === 1);
+    $("A2b").classList.toggle("hot", s3.A.m === 1);
+    $("B1b").classList.toggle("hot", s3.B.m === 1);
+    $("B2b").classList.toggle("hot", s3.i === 1);
+    ["A1a","A2a","B1a","B2a"].forEach(function(id){ $(id).classList.add("hot"); });
+
+    $("A1c").setAttribute("stroke", s3.A.m ? "var(--live)" : "var(--ink)");
+    $("A2c").setAttribute("stroke", s3.A.q ? "var(--live)" : "var(--ink)");
+    $("B1c").setAttribute("stroke", s3.B.q ? "var(--live)" : "var(--ink)");
+    $("B2c").setAttribute("stroke", s3.B.m ? "var(--live)" : "var(--ink)");
+    ["A1c","A2c","B1c","B2c"].forEach(function(id){
+      $(id).setAttribute("stroke-width", $(id).getAttribute("stroke") === "var(--live)" ? 3 : 2);
+    });
+
+    var y = s3.rung === 1 ? 92 : 32;
+    ["Ahl","Bhl"].forEach(function(id){
+      $(id).setAttribute("y", y);
+      $(id).setAttribute("opacity", s3.rung === 0 ? 0 : 1);
+    });
+
+    if(s3.closedAt !== null && s3.doneA !== null && s3.doneB !== null){
+      $("ro3-n").textContent = "A:" + (s3.doneA - s3.closedAt) + "  B:" + (s3.doneB - s3.closedAt);
+    } else {
+      $("ro3-n").textContent = "\u2013";
+    }
+
+    if(msg !== undefined){
+      $("v3").textContent = msg;
+      $("v3").className = "verdict" + (kind ? " " + kind : "");
+    }
+  }
+
+  function s3rung(){
+    if(s3.rung === 0){ s3.scan += 1; }
+    s3.rung = s3.rung === 2 ? 1 : s3.rung + 1;
+    var msg;
+    if(s3.rung === 1){
+      s3.A.m = s3.i;                    /* A rung 1: I0.0 -> M0.0 */
+      s3.B.q = s3.B.m;                  /* B rung 1: M0.0 -> Q0.0, using last scan's M0.0 */
+      if(s3.B.q === 1 && s3.doneB === null && s3.closedAt !== null){ s3.doneB = s3.scan; }
+      msg = "Rung 1. Program A copies I0.0 into M0.0. Program B copies M0.0 into Q0.0, and M0.0 " +
+            "still holds whatever the previous scan left there.";
+    } else {
+      s3.A.q = s3.A.m;                  /* A rung 2: M0.0 -> Q0.0, M0.0 was just written */
+      s3.B.m = s3.i;                    /* B rung 2: I0.0 -> M0.0, too late for this scan */
+      if(s3.A.q === 1 && s3.doneA === null && s3.closedAt !== null){ s3.doneA = s3.scan; }
+      msg = "Rung 2. Program A copies the M0.0 it wrote a moment ago into Q0.0, so A is finished in " +
+            "one scan. Program B writes M0.0 now, after the rung that reads it has already run.";
+      if(s3.A.q !== s3.B.q){
+        msg += " A is on and B is not. That is one scan of delay bought purely by rung order.";
+      }
+    }
+    s3paint(msg, s3.A.q !== s3.B.q ? "bad" : "");
+  }
+
+  $("s3-step").addEventListener("click", function(){ s3rung(); });
+  $("s3-scan").addEventListener("click", function(){
+    if(s3.rung !== 0){ while(s3.rung !== 2){ s3rung(); } s3.rung = 0; s3paint(); }
+    s3rung(); s3rung();
+    var extra = "";
+    if(s3.doneA !== null && s3.doneB !== null && s3.doneA !== s3.doneB){
+      extra = " Program A reached its output on scan " + s3.doneA + " and program B on scan " +
+              s3.doneB + ".";
+    }
+    $("v3").textContent = "One full scan. Program A: Q0.0 = " + s3.A.q + ". Program B: Q0.0 = " +
+                          s3.B.q + "." + extra;
+    $("v3").className = "verdict" + (s3.A.q !== s3.B.q ? " bad" : "");
+    s3.rung = 0;
+    s3paint();
+  });
+  $("s3-btn").addEventListener("click", function(){
+    s3.i = s3.i ? 0 : 1;
+    this.setAttribute("aria-pressed", s3.i === 1);
+    this.textContent = s3.i ? "Open I0.0" : "Close I0.0";
+    if(s3.i){ s3.closedAt = s3.scan + 1; s3.doneA = null; s3.doneB = null; }
+    s3paint(s3.i
+      ? "I0.0 closed. Neither program has run yet. Run one whole scan and compare."
+      : "I0.0 open. Run a scan and watch both programs drop out, again a scan apart.", "");
+  });
+  $("s3-reset").addEventListener("click", function(){
+    s3 = { i:0, A:{m:0,q:0}, B:{m:0,q:0}, rung:0, scan:0, closedAt:null, doneA:null, doneB:null };
+    $("s3-btn").setAttribute("aria-pressed","false");
+    $("s3-btn").textContent = "Close I0.0";
+    s3paint("Reset.", "");
+  });
+  s3paint();
+
+  /* ---------------- Station 4 ---------------- */
+  var s4 = { i0:0, i1:0, rung:0, scan:0, q:0, last:null };
+
+  function s4paint(msg, kind){
+    $("ro4-i0").textContent = s4.i0; $("ro4-i0").className = "val" + (s4.i0 ? " on" : "");
+    $("ro4-i1").textContent = s4.i1; $("ro4-i1").className = "val" + (s4.i1 ? " on" : "");
+    $("ro4-r1").textContent = s4.i0; $("ro4-r1").className = "val" + (s4.i0 ? " on" : "");
+    $("ro4-r2").textContent = s4.i1; $("ro4-r2").className = "val" + (s4.i1 ? " on" : "");
+    $("ro4-q").textContent = s4.q;   $("ro4-q").className = "val" + (s4.q ? " on" : "");
+    $("ro4-last").textContent = s4.last || "–";
+
+    $("C1a").classList.add("hot");
+    $("C2a").classList.add("hot");
+    $("C1b").classList.toggle("hot", s4.i0 === 1);
+    $("C2b").classList.toggle("hot", s4.i1 === 1);
+    $("C1coil").setAttribute("stroke", s4.i0 ? "var(--live)" : "var(--ink)");
+    $("C1coil").setAttribute("stroke-width", s4.i0 ? 3 : 2);
+    $("C2coil").setAttribute("stroke", s4.i1 ? "var(--live)" : "var(--ink)");
+    $("C2coil").setAttribute("stroke-width", s4.i1 ? 3 : 2);
+
+    $("bit4-piq").classList.toggle("on", s4.q === 1);
+    $("t4-piq").textContent = s4.q;
+
+    var y4 = s4.rung === 1 ? 92 : 32;
+    $("C4hl").setAttribute("y", y4);
+    $("C4hl").setAttribute("opacity", s4.rung === 0 ? 0 : 1);
+
+    $("a4-w1").classList.toggle("hot", s4.rung === 1);
+    $("a4-w2").classList.toggle("hot", s4.rung === 2);
+    ["a4-w1","a4-w2"].forEach(function(id){
+      $(id).setAttribute("marker-end", $(id).classList.contains("hot") ? "url(#arh)" : "url(#ar)");
+    });
+
+    if(msg !== undefined){
+      $("v4").textContent = msg;
+      $("v4").className = "verdict" + (kind ? " " + kind : "");
+    }
+  }
+
+  function s4rung(){
+    if(s4.rung === 0){ s4.scan += 1; }
+    s4.rung = s4.rung === 2 ? 1 : s4.rung + 1;
+    var msg, kind = "";
+    if(s4.rung === 1){
+      s4.q = s4.i0;
+      s4.last = "Rung 1 (I0.0)";
+      msg = "Rung 1 solves. I0.0 is " + s4.i0 + ", so it writes " + s4.q + " into the output image's " +
+            "Q0.0 bit. For the moment, that is the answer.";
+    } else {
+      var before4 = s4.q;
+      s4.q = s4.i1;
+      s4.last = "Rung 2 (I0.1)";
+      msg = "Rung 2 solves. I0.1 is " + s4.i1 + ", so it writes " + s4.q + " into the same Q0.0 bit" +
+            (before4 !== s4.q
+              ? ", overwriting the " + before4 + " that rung 1 just put there."
+              : ", agreeing with what rung 1 already left there.");
+      kind = before4 !== s4.q ? "bad" : "";
+    }
+    s4paint(msg, kind);
+  }
+
+  $("s4-step").addEventListener("click", function(){ s4rung(); });
+  $("s4-scan").addEventListener("click", function(){
+    if(s4.rung !== 0){ while(s4.rung !== 2){ s4rung(); } s4.rung = 0; s4paint(); }
+    s4rung(); s4rung();
+    var conflict4 = s4.i0 !== s4.i1;
+    $("v4").textContent = "One full scan. Q0.0 in the output image ends the scan as " + s4.q +
+      ", written last by " + s4.last + "." +
+      (conflict4
+        ? " I0.0 and I0.1 disagree, so which rung happens to be lower in the program decided the answer, not the process."
+        : "");
+    $("v4").className = "verdict" + (conflict4 ? " bad" : "");
+    s4.rung = 0;
+    s4paint();
+  });
+  $("s4-i0").addEventListener("click", function(){
+    s4.i0 = s4.i0 ? 0 : 1;
+    this.setAttribute("aria-pressed", s4.i0 === 1);
+    this.textContent = s4.i0 ? "Open I0.0" : "Close I0.0";
+    s4paint(s4.i0 ? "I0.0 closed. Step through the rungs and watch rung 1." : "I0.0 open.", "");
+  });
+  $("s4-i1").addEventListener("click", function(){
+    s4.i1 = s4.i1 ? 0 : 1;
+    this.setAttribute("aria-pressed", s4.i1 === 1);
+    this.textContent = s4.i1 ? "Open I0.1" : "Close I0.1";
+    s4paint(s4.i1 ? "I0.1 closed. Step through the rungs and watch rung 2." : "I0.1 open.", "");
+  });
+  $("s4-reset").addEventListener("click", function(){
+    s4 = { i0:0, i1:0, rung:0, scan:0, q:0, last:null };
+    $("s4-i0").setAttribute("aria-pressed","false"); $("s4-i0").textContent = "Close I0.0";
+    $("s4-i1").setAttribute("aria-pressed","false"); $("s4-i1").textContent = "Close I0.1";
+    s4paint("Reset. Close one or both inputs, then step through a scan.", "");
+  });
+  s4paint();
+
+  /* ---------------- Station 5 ---------------- */
+  var N5 = ["Home","Lower","Grip","Raise","Swing"];
+  var NS5 = "http://www.w3.org/2000/svg";
+  var s5 = s5fresh("low", false);
+
+  function s5fresh(order, snap){
+    return { pb:0, os:0, pulse:0, state:0, prev:null, idx:0, scan:0, fired:0, start:0,
+             visits:[[],[],[],[],[]], firedSrc:[], trail:[], results:[], last:-1,
+             lamps:[0,0,0], order:order, snap:snap };
+  }
+  function s5clearScan(){
+    s5.idx = 0; s5.results = []; s5.visits = [[],[],[],[],[]]; s5.firedSrc = [];
+    s5.trail = []; s5.fired = 0; s5.last = -1;
+  }
+  function s5rungs(){
+    var r = [];
+    if(s5.snap){ r.push({k:"snap"}); }
+    r.push({k:"pulse"});
+    var srcs = s5.order === "high" ? [4,3,2,1,0] : [0,1,2,3,4];
+    srcs.forEach(function(s){ r.push({k:"tr", src:s}); });
+    r.push({k:"out"});
+    return r;
+  }
+  function s5text(r){
+    var t = s5.snap ? "PrevState" : "State";
+    if(r.k === "snap")  return "MOVE(State, PrevState)";
+    if(r.k === "pulse") return "XIC(Step_PB) ONS(Step_OS) OTE(Step_Pulse)";
+    if(r.k === "tr")    return N5[r.src] + " → " + N5[(r.src + 1) % 5] + ":  EQ(" + t + ", " + r.src +
+                               ") XIC(Step_Pulse) MOVE(" + ((r.src + 1) % 5) + ", State)";
+    return "Outputs decoded from State: Cyl_Down, Grip, Swing";
+  }
+
+  (function s5build(){
+    var svg = $("sv5");
+    for(var i = 0; i < 5; i++){
+      var cx = 100 + i * 175;
+      var a = document.createElementNS(NS5, "path");
+      a.setAttribute("id", "a5-" + i);
+      a.setAttribute("d", i < 4 ? "M" + (cx + 38) + ",100 H" + (cx + 175 - 46)
+                                : "M800,62 C800,8 100,8 100,62");
+      a.setAttribute("class", "wire");
+      a.setAttribute("marker-end", "url(#ar)");
+      svg.appendChild(a);
+    }
+    for(var j = 0; j < 5; j++){
+      var x = 100 + j * 175;
+      var c = document.createElementNS(NS5, "circle");
+      c.setAttribute("id", "n5-" + j); c.setAttribute("cx", x); c.setAttribute("cy", 100);
+      c.setAttribute("r", 34); c.setAttribute("class", "node");
+      svg.appendChild(c);
+      var num = document.createElementNS(NS5, "text");
+      num.setAttribute("x", x); num.setAttribute("y", 106); num.setAttribute("text-anchor", "middle");
+      num.setAttribute("class", "mono"); num.textContent = j; svg.appendChild(num);
+      var nm = document.createElementNS(NS5, "text");
+      nm.setAttribute("x", x); nm.setAttribute("y", 158); nm.setAttribute("text-anchor", "middle");
+      nm.setAttribute("class", "lbl"); nm.textContent = N5[j]; svg.appendChild(nm);
+      var vs = document.createElementNS(NS5, "text");
+      vs.setAttribute("id", "v5-" + j); vs.setAttribute("x", x); vs.setAttribute("y", 178);
+      vs.setAttribute("text-anchor", "middle"); vs.setAttribute("class", "vis");
+      svg.appendChild(vs);
+    }
+  })();
+
+  function s5paint(msg, kind){
+    $("ro5-pb").textContent = s5.pb;       $("ro5-pb").className = "val" + (s5.pb ? " on" : "");
+    $("ro5-pulse").textContent = s5.pulse; $("ro5-pulse").className = "val" + (s5.pulse ? " on" : "");
+    $("ro5-state").textContent = s5.state + " " + N5[s5.state];
+    $("ro5-prev").textContent = (s5.snap && s5.prev !== null) ? (s5.prev + " " + N5[s5.prev]) : "–";
+    $("ro5-fired").textContent = s5.results.length ? s5.fired : "–";
+    [["ro5-cd",0],["ro5-gr",1],["ro5-sw",2]].forEach(function(p){
+      $(p[0]).textContent = s5.lamps[p[1]]; $(p[0]).className = "val" + (s5.lamps[p[1]] ? " on" : "");
+    });
+
+    $("s5-btn").setAttribute("aria-pressed", s5.pb === 1);
+    $("s5-btn").textContent = s5.pb ? "Open Step_PB" : "Close Step_PB";
+    $("s5-low").setAttribute("aria-pressed", s5.order === "low");
+    $("s5-high").setAttribute("aria-pressed", s5.order === "high");
+    $("s5-snap").setAttribute("aria-pressed", s5.snap);
+    for(var n = 0; n < 5; n++){
+      $("s5-at-" + n).setAttribute("aria-pressed", s5.state === n);
+      $("n5-" + n).setAttribute("class", "node" + (s5.state === n ? " now" : (s5.visits[n].length ? " seen" : "")));
+      $("v5-" + n).textContent = s5.visits[n].join(" · ");
+      var arrow = $("a5-" + n);
+      var hot = s5.firedSrc.indexOf(n) >= 0;
+      arrow.setAttribute("class", "wire" + (hot ? " hot" : ""));
+      arrow.setAttribute("marker-end", hot ? "url(#arh)" : "url(#ar)");
+    }
+
+    var rs = s5rungs(), tb = $("tb5");
+    while(tb.firstChild){ tb.removeChild(tb.firstChild); }
+    rs.forEach(function(r, i){
+      var tr = document.createElement("tr");
+      var res = s5.results[i];
+      var cls = (i === s5.last ? "now" : "") + (res && res.indexOf("FIRED") === 0 ? " fire" : "");
+      if(cls){ tr.className = cls.trim(); }
+      var c1 = document.createElement("td"); c1.className = "rn"; c1.textContent = i;
+      var c2 = document.createElement("td"); c2.textContent = s5text(r);
+      var c3 = document.createElement("td"); c3.className = "res"; c3.textContent = res || "–";
+      tr.appendChild(c1); tr.appendChild(c2); tr.appendChild(c3); tb.appendChild(tr);
+    });
+
+    if(msg !== undefined){
+      $("v5").textContent = msg;
+      $("v5").className = "verdict" + (kind ? " " + kind : "");
+    }
+  }
+
+  function s5solve(){
+    var rs = s5rungs(), n = rs.length;
+    if(s5.idx === 0){
+      s5.scan += 1; s5.fired = 0; s5.results = []; s5.firedSrc = [];
+      s5.visits = [[],[],[],[],[]]; s5.start = s5.state; s5.visits[s5.state].push(0);
+      s5.trail = [s5.state]; s5.last = -1;
+    }
+    var i = s5.idx, r = rs[i], res, msg, kind = "";
+    var t = s5.snap ? "PrevState" : "State";
+    if(r.k === "snap"){
+      s5.prev = s5.state;
+      res = "PrevState = " + s5.prev;
+      msg = "Rung " + i + ". The snapshot: PrevState takes the value State has now, " + s5.prev + " (" +
+            N5[s5.prev] + "). Every transition below tests this copy.";
+    } else if(r.k === "pulse"){
+      s5.pulse = (s5.pb === 1 && s5.os === 0) ? 1 : 0;
+      s5.os = s5.pb;
+      res = "Step_Pulse = " + s5.pulse + (s5.pulse ? " (new press)" : (s5.pb ? " (held, no new edge)" : ""));
+      msg = s5.pulse
+        ? "Rung " + i + ". Step_PB just closed, so the one-shot makes Step_Pulse true for this scan only."
+        : "Rung " + i + ". Step_Pulse is 0" + (s5.pb ? ": Step_PB is still closed, and the one-shot passes only the first scan of a press." : ": nothing was pressed.");
+    } else if(r.k === "tr"){
+      var v = s5.snap ? s5.prev : s5.state;
+      if(v === r.src && s5.pulse === 1){
+        var to = (r.src + 1) % 5;
+        s5.state = to; s5.fired += 1; s5.firedSrc.push(r.src); s5.visits[to].push(s5.fired); s5.trail.push(to);
+        res = "FIRED: State " + r.src + " → " + to;
+        msg = "Rung " + i + ". " + t + " is " + r.src + " (" + N5[r.src] + ") and the pulse is true, so this rung writes State = " +
+              to + " (" + N5[to] + ").";
+        if(s5.fired > 1){
+          kind = "bad";
+          msg += " That is transition number " + s5.fired + " in this scan from a single press.";
+        }
+      } else {
+        res = "skip: " + t + " is " + v + (s5.pulse ? "" : ", no pulse");
+        msg = "Rung " + i + ". " + t + " is " + v + " (" + N5[v] + "), not " + r.src + " (" + N5[r.src] + ")" +
+              (s5.pulse ? ", so this rung does nothing." : ", and there is no pulse, so this rung does nothing.");
+      }
+    } else {
+      s5.lamps = [(s5.state === 1 || s5.state === 2) ? 1 : 0, (s5.state >= 2 && s5.state <= 4) ? 1 : 0, s5.state === 4 ? 1 : 0];
+      res = "Cyl_Down " + s5.lamps[0] + ", Grip " + s5.lamps[1] + ", Swing " + s5.lamps[2];
+      msg = "Rung " + i + ". The outputs follow whatever State is at the bottom of the scan: " + s5.state + " (" + N5[s5.state] + ").";
+    }
+    s5.results[i] = res; s5.last = i; s5.idx = i + 1;
+
+    if(s5.idx === n){
+      s5.idx = 0;
+      var expected = s5.pulse ? (s5.start + 1) % 5 : s5.start;
+      var path = s5.trail.map(function(k){ return N5[k]; }).join(" → ");
+      if(s5.state !== expected){
+        kind = "bad";
+        msg = "Scan complete. The machine started at " + N5[s5.start] + ", so one press should leave it at " +
+              N5[expected] + ". It is at " + N5[s5.state] + " after " + s5.fired + " transition" +
+              (s5.fired === 1 ? "" : "s") + " in one scan: " + path + ".";
+      } else if(s5.pulse){
+        kind = "good";
+        msg = "Scan complete. One press, one step: " + path + ".";
+      } else {
+        kind = "";
+        msg = "Scan complete. There was no new pulse, so nothing moved." +
+              (s5.pb ? " Step_PB is still closed, but the one-shot already used up this press." : "");
+      }
+    }
+    s5paint(msg, kind);
+  }
+
+  $("s5-step").addEventListener("click", function(){ s5solve(); });
+  $("s5-scan").addEventListener("click", function(){
+    do { s5solve(); } while(s5.idx !== 0);
+  });
+  $("s5-btn").addEventListener("click", function(){
+    s5.pb = s5.pb ? 0 : 1;
+    s5paint(s5.pb
+      ? "Step_PB closed. Nothing has run yet. Step through the rungs or run one whole scan."
+      : "Step_PB open. The next press will make a new pulse.", "");
+  });
+  function s5opt(order, snap, what){
+    s5clearScan();
+    if(order !== null){ s5.order = order; }
+    if(snap !== null){ s5.snap = snap; if(!snap){ s5.prev = null; } }
+    s5paint(what + " Open Step_PB, close it again, and run a scan.", "");
+  }
+  $("s5-low").addEventListener("click", function(){ s5opt("low", null, "Transition rungs are lowest source first."); });
+  $("s5-high").addEventListener("click", function(){ s5opt("high", null, "Transition rungs are highest source first."); });
+  $("s5-snap").addEventListener("click", function(){
+    s5opt(null, !s5.snap, s5.snap ? "The snapshot is off." : "The snapshot is on: rung 0 copies State into PrevState and every transition tests PrevState.");
+  });
+  [0,1,2,3,4].forEach(function(n){
+    $("s5-at-" + n).addEventListener("click", function(){
+      s5clearScan(); s5.state = n; s5.prev = s5.snap ? n : null; s5.pb = 0; s5.os = 0; s5.pulse = 0;
+      s5.lamps = [(n === 1 || n === 2) ? 1 : 0, (n >= 2 && n <= 4) ? 1 : 0, n === 4 ? 1 : 0];
+      s5paint("Machine placed at " + N5[n] + ". Close Step_PB and run one whole scan.", "");
+    });
+  });
+  $("s5-reset").addEventListener("click", function(){
+    s5 = s5fresh(s5.order, s5.snap);
+    s5paint("Reset. The machine is at Home. Close Step_PB, then run one whole scan.", "");
+  });
+  s5paint();
+})();
+</script>
+<script>
+/* Embed mode for the HTML deck (build_html_deck.py). In a slide frame named "embed:N" the page
+   shows station N by itself, scaled to fill the slide. Any other window name: nothing changes. */
+(function(){
+  var nm=window.name||""; if(nm.indexOf("embed")!==0) return;
+  var w=document.querySelector(".wrap"), st=document.querySelectorAll(".wrap > .station");
+  if(!w||!st.length) return;
+  var n=parseInt((nm.split(":")[1]||"").replace(/\D/g,""),10)||1; if(n>st.length) n=1;
+  var keep=st[n-1];
+  Array.prototype.forEach.call(w.children,function(c){ if(c!==keep) c.style.display="none"; });
+  var css=document.createElement("style");
+  css.textContent="html,body{height:100%;overflow:hidden;margin:0}"+
+    ".wrap{max-width:none;width:1000px;padding:12px 0 0;margin:0;position:absolute;left:50%;top:0;transform-origin:50% 0}"+
+    ".wrap > .station{margin:0}";
+  document.head.appendChild(css);
+  function fit(){
+    var h=(keep.offsetHeight||1)+30;
+    var s=Math.min(innerWidth/1010, innerHeight/h, 1.25);
+    w.style.transform="translateX(-50%) scale("+s+")";
+  }
+  fit(); addEventListener("resize",fit); setTimeout(fit,250);
+  if(window.ResizeObserver) new ResizeObserver(fit).observe(keep);
+  /* hand navigation keys to the deck so its arrow keys keep working after a click in here */
+  addEventListener("keydown",function(e){
+    var tg=e.target&&e.target.tagName;
+    var nav=["ArrowRight","ArrowLeft","PageDown","PageUp","Home","End","Escape","f","F","n","N","o","O"];
+    var ok=nav.indexOf(e.key)>=0 && tg!=="INPUT" && tg!=="SELECT";
+    if(e.key===" " && tg!=="BUTTON" && tg!=="INPUT" && tg!=="SELECT") ok=true;
+    if(ok){ e.preventDefault(); parent.postMessage({deckKey:e.key},"*"); }
+  });
+})();
+</script>
+</body>
+</html>

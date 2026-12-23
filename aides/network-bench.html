@@ -1,0 +1,1033 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Network Bench</title>
+<style>
+  /* Six animated panels, one per protocol, all built on the same small packet engine.
+     1 Modbus: one client polls, servers only answer. 2 EtherNet/IP: a connection is opened over TCP, then
+     cyclic I/O flows both ways at the RPI over UDP. 3 PROFINET: find the device by name, then real-time
+     frames that skip IP. 4 EtherCAT: one frame through every device, changed on the fly. 5 OPC UA: connect,
+     browse, read, subscribe. 6 MQTT: publish to a broker, which fans out by topic.
+     Screen time is stretched so the frames can be followed: nothing here moves at real network speed.
+     No vendor colours. Amber is a request or an output, green is a reply or an input, blue is set-up
+     traffic, red is something lost. */
+  :root{
+    --ground:#EDEFEE; --panel:#FAFBFA; --ink:#14181D; --soft:#5A646B;
+    --rule:#C6CFD2; --live:#C87A00; --live-soft:#F6E6C8;
+    --bad:#B3261E; --bad-soft:#F8E4E1; --good:#2F7D32; --good-soft:#E3F1E4;
+    --info:#2B5FA8; --info-soft:#DCE8F7;
+    color-scheme:light;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{
+      --ground:#14181A; --panel:#1C2124; --ink:#E7ECEC; --soft:#98A3A8;
+      --rule:#394246; --live:#F0A63A; --live-soft:#3A2C12;
+      --bad:#E08C82; --bad-soft:#3A2320; --good:#6FBF73; --good-soft:#1F3321;
+      --info:#8AB4EA; --info-soft:#1B2A40;
+      color-scheme:dark;
+    }
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0}
+  body{background:var(--ground);color:var(--ink);padding:0 16px;font:400 15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  .wrap{max-width:1040px;margin:0 auto;padding:1.5rem 0 2.5rem}
+  h1{font:700 2rem/1.1 system-ui,sans-serif;margin:0 0 .4rem}
+  h2{font:700 1.1rem/1.2 system-ui,sans-serif;margin:0}
+  .lede{max-width:76ch;color:var(--soft);margin:0 0 1rem}
+  .tabs{display:flex;flex-wrap:wrap;gap:.4rem;margin:0 0 .8rem}
+  button{font:500 .92rem system-ui,sans-serif;cursor:pointer;background:var(--panel);color:var(--ink);border:1.5px solid var(--rule);border-radius:3px;padding:.38rem .75rem}
+  button:hover{border-color:var(--live)}
+  button:focus-visible{outline:2px solid var(--live);outline-offset:2px}
+  button[aria-pressed="true"]{background:var(--live-soft);border-color:var(--live)}
+  button:disabled{opacity:.45;cursor:default;border-color:var(--rule)}
+  .panel{display:none}
+  .panel.on{display:block}
+  .card{background:var(--panel);border:1.5px solid var(--rule);border-radius:3px;padding:.7rem .9rem .8rem}
+  .head{display:flex;flex-wrap:wrap;gap:.3rem 1rem;align-items:baseline;justify-content:space-between;margin:0 0 .3rem}
+  .head .one{color:var(--soft);font-size:.92rem;flex:1 1 30ch}
+  .head .clock{display:flex;gap:.35rem}
+  .head .clock button{padding:.2rem .55rem;font-size:.82rem}
+  svg.stage{display:block;width:100%;height:auto;background:var(--ground);border:1.5px solid var(--rule);border-radius:3px}
+  .row{display:flex;flex-wrap:wrap;gap:.4rem .6rem;align-items:center;margin:.6rem 0 .5rem}
+  .seg{display:inline-flex}
+  .seg button{border-radius:0;margin-left:-1.5px}
+  .seg button:first-child{border-radius:3px 0 0 3px;margin-left:0}
+  .seg button:last-child{border-radius:0 3px 3px 0}
+  .seg button[aria-pressed="true"]{position:relative;z-index:1}
+  .lab{font-size:.85rem;color:var(--soft)}
+  .msg{border-radius:3px;padding:.5rem .8rem;margin:0;border:1.5px solid var(--rule);min-height:3.9em}
+  .msg.good{background:var(--good-soft);border-color:var(--good)}
+  .msg.bad{background:var(--bad-soft);border-color:var(--bad)}
+  .msg.warn{background:var(--live-soft);border-color:var(--live)}
+  .note{font-size:.84rem;color:var(--soft);max-width:92ch;margin:.5rem 0 0}
+  .key{display:flex;flex-wrap:wrap;gap:.2rem 1rem;font-size:.8rem;color:var(--soft);margin:.35rem 0 0}
+  .key i{display:inline-block;width:.8rem;height:.8rem;border-radius:2px;vertical-align:-.1rem;margin-right:.3rem;border:1.5px solid}
+  .key .k-req{background:var(--live-soft);border-color:var(--live)}
+  .key .k-rep{background:var(--good-soft);border-color:var(--good)}
+  .key .k-tcp{background:var(--info-soft);border-color:var(--info)}
+  .key .k-bad{background:var(--bad-soft);border-color:var(--bad)}
+
+  /* svg parts */
+  .n-box{fill:var(--panel);stroke:var(--ink);stroke-width:1.5}
+  .n-box.hot{fill:var(--live-soft);stroke:var(--live)}
+  .n-box.ok{fill:var(--good-soft);stroke:var(--good)}
+  .n-box.flt{fill:var(--bad-soft);stroke:var(--bad)}
+  .n-box.ghost{stroke-dasharray:5 4;stroke:var(--soft)}
+  .n-title{font:700 14px system-ui,sans-serif;fill:var(--ink)}
+  .t{font:400 12.5px system-ui,sans-serif;fill:var(--ink)}
+  .t.soft{fill:var(--soft)}
+  .t.b{font-weight:700}
+  .t.bad{fill:var(--bad);font-weight:700}
+  .t.good{fill:var(--good);font-weight:700}
+  .t.m{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;white-space:pre}
+  .wire{stroke:var(--soft);stroke-width:1.5;fill:none}
+  .wire.dash{stroke-dasharray:5 5}
+  .wire.cut{stroke:var(--bad);stroke-dasharray:3 6}
+  .x{stroke:var(--bad);stroke-width:3.5;stroke-linecap:round}
+  .pk rect{stroke-width:1.5}
+  .pk text{font:600 11.5px ui-monospace,Menlo,Consolas,monospace;fill:var(--ink)}
+  .pk.req rect{fill:var(--live-soft);stroke:var(--live)}
+  .pk.rep rect{fill:var(--good-soft);stroke:var(--good)}
+  .pk.tcp rect{fill:var(--info-soft);stroke:var(--info)}
+  .pk.bad rect{fill:var(--bad-soft);stroke:var(--bad)}
+  .pk.lost{opacity:.35}
+  .bar-bg{fill:var(--ground);stroke:var(--rule)}
+  .bar{fill:var(--live)}
+  .bar.bad{fill:var(--bad)}
+  .cell{stroke:var(--ink);stroke-width:1}
+  .cell.out{fill:var(--live-soft)}
+  .cell.in{fill:var(--good)}
+  .lay{fill:var(--ground);stroke:var(--rule);stroke-width:1.2}
+  .lay.hit{fill:var(--live-soft);stroke:var(--live)}
+  .lay.hit2{fill:var(--info-soft);stroke:var(--info)}
+
+  body.embed{padding:0;overflow:hidden;height:100vh}
+  body.embed h1,body.embed .lede,body.embed .note{display:none}
+  body.embed.notabs .tabs{display:none}
+  body.embed .wrap{max-width:none;width:1040px;padding:8px 0 0;margin:0;position:absolute;left:50%;top:0;transform-origin:50% 0}
+  body.embed .card{padding:.5rem .8rem .6rem}
+</style>
+</head>
+<body>
+<div class="wrap" id="wrap">
+<h1>Network Bench</h1>
+<p class="lede">Six protocols, each doing its job in front of you. Every panel has something to break or change. Time on the screen is stretched so you can follow one frame: a real network does in a millisecond what takes a second here.</p>
+
+<div class="tabs" role="group" aria-label="Protocols">
+  <button type="button" id="tab-modbus" data-p="modbus" aria-pressed="true">1. Modbus</button>
+  <button type="button" id="tab-enip" data-p="enip" aria-pressed="false">2. EtherNet/IP</button>
+  <button type="button" id="tab-profinet" data-p="profinet" aria-pressed="false">3. PROFINET</button>
+  <button type="button" id="tab-ethercat" data-p="ethercat" aria-pressed="false">4. EtherCAT</button>
+  <button type="button" id="tab-opcua" data-p="opcua" aria-pressed="false">5. OPC UA</button>
+  <button type="button" id="tab-mqtt" data-p="mqtt" aria-pressed="false">6. MQTT</button>
+</div>
+
+<!-- ============ 1 Modbus ============ -->
+<section class="panel on" id="p-modbus"><div class="card">
+  <div class="head"><h2>Modbus: ask, then wait for the answer</h2><span class="one">One client asks one server one question at a time. A server never speaks first.</span>
+    <span class="clock"><button type="button" class="js-pause">Pause</button><button type="button" class="js-slow" aria-pressed="false">Slow</button></span></div>
+  <svg class="stage" id="svg-modbus" viewBox="0 0 1000 400" role="img" aria-label="A Modbus client polling three servers in turn"></svg>
+  <div class="row">
+    <button type="button" id="mb-chg">Change the oven temperature (unit 3)</button>
+    <button type="button" id="mb-cut" aria-pressed="false">Unplug the power meter (unit 2)</button>
+  </div>
+  <p class="msg warn" id="mb-msg"></p>
+  <div class="key"><span><i class="k-req"></i>request</span><span><i class="k-rep"></i>reply</span><span><i class="k-bad"></i>lost</span></div>
+  <p class="note">FC 03 is function code 3, read holding registers. 40001 is the first holding register in the old Modicon numbering. On Ethernet the same question rides inside TCP on port 502. The Modbus Organization has called the two roles client and server since 2020. Older manuals say master and slave.</p>
+</div></section>
+
+<!-- ============ 2 EtherNet/IP ============ -->
+<section class="panel" id="p-enip"><div class="card">
+  <div class="head"><h2>EtherNet/IP: open a connection, then keep sending</h2><span class="one">Set up once over TCP. After that both ends send on a timer, the RPI, whether anything changed or not.</span>
+    <span class="clock"><button type="button" class="js-pause">Pause</button><button type="button" class="js-slow" aria-pressed="false">Slow</button></span></div>
+  <svg class="stage" id="svg-enip" viewBox="0 0 1000 400" role="img" aria-label="An EtherNet/IP scanner with two adapters exchanging cyclic data"></svg>
+  <div class="row">
+    <span class="lab">Drive RPI</span>
+    <span class="seg" id="en-rpi">
+      <button type="button" data-v="10" aria-pressed="false">10 ms</button>
+      <button type="button" data-v="20" aria-pressed="true">20 ms</button>
+      <button type="button" data-v="50" aria-pressed="false">50 ms</button>
+    </span>
+    <button type="button" id="en-cut" aria-pressed="false">Pull the drive's cable</button>
+    <button type="button" id="en-msg">Send one MSG to the drive</button>
+  </div>
+  <p class="msg warn" id="en-msg-box"></p>
+  <div class="key"><span><i class="k-req"></i>outputs, scanner to adapter (UDP 2222)</span><span><i class="k-rep"></i>inputs, adapter to scanner (UDP 2222)</span><span><i class="k-tcp"></i>explicit message (TCP 44818)</span><span><i class="k-bad"></i>lost</span></div>
+  <p class="note">Rockwell calls the cyclic traffic implicit messaging, or an I/O connection. The data means something only because both ends agreed on its layout when the connection was opened. A MSG instruction is explicit messaging: one question, one answer, when your logic asks. The connection times out after the RPI times a multiplier, and 4 is a common setting.</p>
+</div></section>
+
+<!-- ============ 3 PROFINET ============ -->
+<section class="panel" id="p-profinet"><div class="card">
+  <div class="head"><h2>PROFINET: find it by name, then skip the slow layers</h2><span class="one">The controller looks for a device name, gives that device an address, then trades real-time frames that never touch IP.</span>
+    <span class="clock"><button type="button" class="js-pause">Pause</button><button type="button" class="js-slow" aria-pressed="false">Slow</button></span></div>
+  <svg class="stage" id="svg-profinet" viewBox="0 0 1000 400" role="img" aria-label="A PROFINET IO controller starting up and exchanging real-time frames with one IO device"></svg>
+  <div class="row">
+    <button type="button" id="pn-swap">Swap in a spare drive from the storeroom</button>
+    <button type="button" id="pn-name" disabled>Assign the device name</button>
+    <button type="button" id="pn-cut" aria-pressed="false">Pull the cable</button>
+    <button type="button" id="pn-web">Open the drive's web page</button>
+  </div>
+  <p class="msg warn" id="pn-msg"></p>
+  <div class="key"><span><i class="k-req"></i>outputs, controller to device</span><span><i class="k-rep"></i>inputs, device to controller</span><span><i class="k-tcp"></i>start-up and other traffic</span><span><i class="k-bad"></i>lost</span></div>
+  <p class="note">The real-time frames are plain Ethernet frames with EtherType 0x8892, so the device hands them straight to the application. The update time and the number of missed cycles the watchdog allows are set in the hardware configuration, and 3 is the usual default. This is PROFINET RT, which is what an S7-1200 does. IRT adds reserved time slots and synchronized clocks for motion.</p>
+</div></section>
+
+<!-- ============ 4 EtherCAT ============ -->
+<section class="panel" id="p-ethercat"><div class="card">
+  <div class="head"><h2>EtherCAT: one frame, changed as it passes</h2><span class="one">The frame does not stop at a device. Each device takes its outputs out and puts its inputs in while the frame is going by.</span>
+    <span class="clock"><button type="button" class="js-pause">Pause</button><button type="button" class="js-slow" aria-pressed="false">Slow</button></span></div>
+  <svg class="stage" id="svg-ethercat" viewBox="0 0 1000 400" role="img" aria-label="One EtherCAT frame travelling through a line of devices and back"></svg>
+  <div class="row">
+    <span class="seg" id="ec-mode">
+      <button type="button" data-v="fly" aria-pressed="true">On the fly (EtherCAT)</button>
+      <button type="button" data-v="poll" aria-pressed="false">One device at a time (polled)</button>
+    </span>
+    <button type="button" id="ec-less">Fewer devices</button>
+    <button type="button" id="ec-more">More devices</button>
+  </div>
+  <p class="msg warn" id="ec-msg"></p>
+  <div class="key"><span><i class="k-req"></i>slot still holding outputs for a device</span><span><i class="k-rep"></i>slot now holding that device's inputs</span></div>
+  <p class="note">The device that starts the frame is the main device and the others are subdevices. Older documents say master and slave. Each subdevice has two ports and a chip that reads and writes the frame as the bits stream through, so the delay per device is tiny. The last device sends the frame back down the same cable. Chapter 16's exercise 9 calls this arrangement a shift register, and that is a fair picture.</p>
+</div></section>
+
+<!-- ============ 5 OPC UA ============ -->
+<section class="panel" id="p-opcua"><div class="card">
+  <div class="head"><h2>OPC UA: ask the server what it has</h2><span class="one">The data comes with its name, its type, its unit, a time stamp and a quality. The client can discover all of it.</span>
+    <span class="clock"><button type="button" class="js-pause">Pause</button><button type="button" class="js-slow" aria-pressed="false">Slow</button></span></div>
+  <svg class="stage" id="svg-opcua" viewBox="0 0 1000 400" role="img" aria-label="An OPC UA client connecting to a server, browsing, reading and subscribing"></svg>
+  <div class="row">
+    <button type="button" id="ua-con">1. Connect</button>
+    <button type="button" id="ua-brw">2. Browse</button>
+    <button type="button" id="ua-rd">3. Read Flow</button>
+    <button type="button" id="ua-sub">4. Subscribe to Flow</button>
+    <button type="button" id="ua-chg">Change Flow in the PLC</button>
+    <button type="button" id="ua-brk" aria-pressed="false">Break the flow transmitter's wire</button>
+    <button type="button" id="ua-demo">Run it for me</button>
+  </div>
+  <p class="msg warn" id="ua-msg"></p>
+  <div class="key"><span><i class="k-req"></i>request from the client</span><span><i class="k-rep"></i>answer or notification from the server</span><span><i class="k-tcp"></i>security set-up</span></div>
+  <p class="note">The server can be inside the controller or in a gateway program on a PC that reads the controller with its native protocol. The usual address is opc.tcp on port 4840. OPC UA also has a publish and subscribe mode that can ride on MQTT. This panel shows the client and server mode, which is the one you will meet first.</p>
+</div></section>
+
+<!-- ============ 6 MQTT ============ -->
+<section class="panel" id="p-mqtt"><div class="card">
+  <div class="head"><h2>MQTT: publish to a broker, and let it deliver</h2><span class="one">Nobody talks to anybody directly. Everyone connects outward to the broker, and topics decide who gets what.</span>
+    <span class="clock"><button type="button" class="js-pause">Pause</button><button type="button" class="js-slow" aria-pressed="false">Slow</button></span></div>
+  <svg class="stage" id="svg-mqtt" viewBox="0 0 1000 400" role="img" aria-label="An MQTT publisher, a broker and several subscribers"></svg>
+  <div class="row">
+    <button type="button" id="mq-drift" aria-pressed="true">Flow drifting</button>
+    <button type="button" id="mq-flow">Step the flow</button>
+    <button type="button" id="mq-flt" aria-pressed="false">Fault the pump</button>
+    <button type="button" id="mq-late">A phone joins late</button>
+    <button type="button" id="mq-cut" aria-pressed="false">Cut the PLC's connection</button>
+  </div>
+  <p class="msg warn" id="mq-msg"></p>
+  <div class="key"><span><i class="k-req"></i>publish, to the broker</span><span><i class="k-rep"></i>delivery, from the broker</span><span><i class="k-tcp"></i>connect and subscribe</span><span><i class="k-bad"></i>lost, or the last will</span></div>
+  <p class="note">In a topic filter, + matches one level and # matches everything below. A retained message is the last value the broker keeps for a topic, handed to anyone who subscribes later. The last will is a message the publisher leaves with the broker at connect time, to be delivered if the publisher goes quiet. Sparkplug B builds its birth and death certificates on those two features.</p>
+</div></section>
+
+</div>
+<script>
+(function(){
+"use strict";
+var NS="http://www.w3.org/2000/svg";
+function $(id){return document.getElementById(id);}
+function S(tag,at,par,txt){var e=document.createElementNS(NS,tag),k;for(k in at)e.setAttribute(k,at[k]);if(txt!=null)e.textContent=txt;if(par)par.appendChild(e);return e;}
+function setMsg(id,kind,text){var e=$(id);e.className="msg "+kind;e.textContent=text;}
+function press(b,on){b.setAttribute("aria-pressed",on?"true":"false");}
+function seg(id,fn){var bs=$(id).querySelectorAll("button");Array.prototype.forEach.call(bs,function(b){b.addEventListener("click",function(){Array.prototype.forEach.call(bs,function(x){press(x,x===b);});fn(b.getAttribute("data-v"));});});}
+function clockStr(ms){var s=ms/1000,m=Math.floor(s/60);s=s-m*60;return (m<10?"0":"")+m+":"+(s<10?"0":"")+s.toFixed(1);}
+
+/* ---------- the packet engine ---------- */
+function Panel(id){this.id=id;this.svg=$("svg-"+id);this.pk=[];this.tm=[];this.t=0;}
+Panel.prototype.clear=function(){
+  while(this.svg.firstChild)this.svg.removeChild(this.svg.firstChild);
+  this.pk=[];this.tm=[];this.t=0;
+  this.bg=S("g",{},this.svg);this.fg=S("g",{},this.svg);
+};
+Panel.prototype.after=function(ms,fn){this.tm.push({t:this.t+ms,fn:fn});};
+Panel.prototype.text=function(x,y,str,cls,anchor){return S("text",{x:x,y:y,"class":"t"+(cls?" "+cls:""),"text-anchor":anchor||"start"},this.bg,str);};
+Panel.prototype.wire=function(x1,y1,x2,y2,cls){return S("line",{x1:x1,y1:y1,x2:x2,y2:y2,"class":"wire"+(cls?" "+cls:"")},this.bg);};
+Panel.prototype.node=function(x,y,w,h,title,sub){
+  var r=S("rect",{x:x,y:y,width:w,height:h,rx:4,"class":"n-box"},this.bg);
+  S("text",{x:x+10,y:y+20,"class":"n-title"},this.bg,title);
+  var s=S("text",{x:x+10,y:y+38,"class":"t soft"},this.bg,sub||"");
+  var P=this,n={x:x,y:y,w:w,h:h,cx:x+w/2,cy:y+h/2,rect:r,sub:s,base:"n-box",
+    set:function(c){n.base="n-box"+(c?" "+c:"");r.setAttribute("class",n.base);},
+    flash:function(c,ms){r.setAttribute("class","n-box "+(c||"hot"));P.after(ms||260,function(){r.setAttribute("class",n.base);});}};
+  return n;
+};
+Panel.prototype.cross=function(x,y){var g=S("g",{},this.bg);S("line",{x1:x-9,y1:y-9,x2:x+9,y2:y+9,"class":"x"},g);S("line",{x1:x-9,y1:y+9,x2:x+9,y2:y-9,"class":"x"},g);return g;};
+Panel.prototype.bar=function(x,y,w){S("rect",{x:x,y:y,width:w,height:7,"class":"bar-bg"},this.bg);var b=S("rect",{x:x,y:y,width:0,height:7,"class":"bar"},this.bg);return {set:function(f,bad){b.setAttribute("width",Math.max(0,Math.min(1,f))*w);b.setAttribute("class","bar"+(bad?" bad":""));}};};
+/* send a labelled packet from point a to point b. opt.dieAt (0..1) loses it part way. */
+Panel.prototype.send=function(a,b,label,cls,dur,cb,opt){
+  var w=Math.max(30,label.length*7.1+14),g=S("g",{"class":"pk "+cls},this.fg);
+  S("rect",{x:-w/2,y:-11,width:w,height:22,rx:4},g);
+  S("text",{x:0,y:4,"text-anchor":"middle"},g,label);
+  var p={a:a,b:b,e:0,dur:dur,g:g,cb:cb,die:opt&&opt.dieAt,w:w};
+  this.pk.push(p);this.place(p,0);return p;
+};
+Panel.prototype.place=function(p,f){
+  var x=p.a.x+(p.b.x-p.a.x)*f,y=p.a.y+(p.b.y-p.a.y)*f;
+  x=Math.max(p.w/2+4,Math.min(996-p.w/2,x));
+  p.g.setAttribute("transform","translate("+x.toFixed(1)+","+y.toFixed(1)+")");
+};
+Panel.prototype.step=function(dt){
+  var i,due=[],keep=[],P=this;
+  this.t+=dt;
+  for(i=0;i<this.tm.length;i++){if(this.tm[i].t<=this.t)due.push(this.tm[i]);else keep.push(this.tm[i]);}
+  this.tm=keep;
+  due.forEach(function(d){d.fn();});
+  var live=[],done=[];
+  for(i=0;i<this.pk.length;i++){
+    var p=this.pk[i];p.e+=dt;var f=Math.min(1,p.e/p.dur);
+    if(p.die!=null&&f>=p.die){
+      if(!p.dead){p.dead=true;p.g.setAttribute("class","pk bad lost");p.rm=this.t+450;}
+      if(this.t>=p.rm){if(p.g.parentNode)p.g.parentNode.removeChild(p.g);}else live.push(p);
+      continue;
+    }
+    this.place(p,f);
+    if(f>=1){if(p.g.parentNode)p.g.parentNode.removeChild(p.g);done.push(p);}else live.push(p);
+  }
+  /* packets sent from inside a callback were pushed onto the old array: keep them */
+  var added=this.pk.slice(i);
+  this.pk=live.concat(added);
+  done.forEach(function(p){if(p.cb)p.cb();});
+  if(this.tick)this.tick(dt);
+};
+
+/* =====================================================================
+   1. MODBUS
+   ===================================================================== */
+var MB=new Panel("modbus");
+MB.reset=function(){
+  var P=this,i;P.clear();
+  P.client=P.node(60,26,300,110,"Client","the PLC or HMI that asks");
+  P.wait=P.text(70,84,"","soft");
+  P.wbar=P.bar(70,94,200);
+  P.cyc=P.text(70,124,"One trip round all three: measuring","soft");
+  P.text(440,40,"What the client believes","b");
+  var defs=[["Unit 1: drive","rpm",1750],["Unit 2: power meter","kW",42],["Unit 3: oven controller","deg F",350]];
+  P.dev=[];
+  for(i=0;i<3;i++){
+    var x=70+i*300,n=P.node(x,290,260,84,defs[i][0],"a server: it only answers");
+    var d={n:n,unit:defs[i][1],val:defs[i][2],copy:null,age:0,off:false,to:false,
+      top:{x:x+130,y:290},from:{x:210,y:136}};
+    P.wire(d.from.x,d.from.y,d.top.x,d.top.y);
+    d.vt=P.text(x+10,356,"","b");
+    d.ct=P.text(440,62+i*22,"");
+    P.dev.push(d);
+  }
+  P.cross2=null;P.i=0;P.t0=0;
+  setMsg("mb-msg","warn","Watch the order. The client asks unit 1, waits for the answer, then unit 2, then unit 3, then starts over. Change the oven temperature and see how long the client goes on believing the old number.");
+  press($("mb-cut"),false);
+  P.poll();
+};
+MB.poll=function(){
+  var P=this,d=P.dev[P.i],u=P.i+1;
+  if(P.i===0){if(P.t0)P.cyc.textContent="One trip round all three: "+((P.t-P.t0)/1000).toFixed(1)+" s on this screen";P.t0=P.t;}
+  function next(){P.i=(P.i+1)%3;P.after(220,function(){P.poll();});}
+  function timeout(){
+    P.waiting={left:2000,u:u};
+    P.after(2000,function(){
+      P.waiting=null;P.wait.textContent="";P.wbar.set(0);d.to=true;
+      setMsg("mb-msg","bad","No answer from unit "+u+". The client can only wait out its timeout, mark the data bad and move on. Every trip round is now slower for the other two units as well.");
+      next();
+    });
+  }
+  var lost=d.off;
+  P.send(d.from,d.top,"unit "+u+" · FC 03 · 40001","req",760,function(){
+    d.n.flash("hot",220);
+    P.after(220,function(){
+      if(d.off){timeout();return;} /* unplugged while the request was in flight */
+      P.send(d.top,d.from,"unit "+u+" · 03 · "+d.val,"rep",760,function(){
+        var was=d.copy;d.copy=d.val;d.age=0;d.to=false;
+        if(was!==null&&was!==d.val)setMsg("mb-msg","good","Unit "+u+"'s turn came round, the client asked, and now it knows: "+d.val+" "+d.unit+". Nothing told it sooner, because a Modbus server cannot speak first.");
+        next();
+      });
+    });
+  },lost?{dieAt:0.86}:null);
+  if(lost)P.after(760,timeout);
+};
+MB.tick=function(dt){
+  var P=this;
+  P.dev.forEach(function(d,i){
+    d.age+=dt;
+    d.vt.textContent="at the device: "+d.val+" "+d.unit+(d.off?"  (unplugged)":"");
+    var s="unit "+(i+1)+":  ";
+    if(d.to)s+="NO RESPONSE";
+    else if(d.copy===null)s+="not asked yet";
+    else s+=d.copy+" "+d.unit+"   ("+(d.age/1000).toFixed(1)+" s old)"+(d.copy!==d.val?"   out of date":"");
+    d.ct.textContent=s;
+    d.ct.setAttribute("class","t"+((d.to||(d.copy!==null&&d.copy!==d.val))?" bad":""));
+  });
+  if(P.waiting){
+    P.waiting.left-=dt;
+    P.wait.textContent="waiting for unit "+P.waiting.u+" to answer";
+    P.wbar.set(1-P.waiting.left/2000,true);
+  }
+};
+$("mb-chg").addEventListener("click",function(){
+  var d=MB.dev[2];d.val+=6+Math.floor(Math.random()*9);d.n.flash("hot",400);
+  setMsg("mb-msg","warn","The oven is now at "+d.val+" deg F. The client still believes "+(d.copy===null?"nothing":d.copy+" deg F")+", and it will until unit 3's turn comes round.");
+});
+$("mb-cut").addEventListener("click",function(){
+  var d=MB.dev[1];d.off=!d.off;press(this,d.off);
+  this.textContent=d.off?"Plug the power meter back in":"Unplug the power meter (unit 2)";
+  d.n.set(d.off?"ghost":"");
+  if(MB.cut){MB.cut.parentNode.removeChild(MB.cut);MB.cut=null;}
+  if(d.off){MB.cut=MB.cross(d.from.x+(d.top.x-d.from.x)*0.86,d.from.y+(d.top.y-d.from.y)*0.86);
+    setMsg("mb-msg","warn","The power meter is unplugged. Nothing announces that. Watch what the client has to do to find out.");}
+  else setMsg("mb-msg","warn","Plugged back in. It will answer the next time it is asked.");
+});
+
+/* =====================================================================
+   2. ETHERNET/IP
+   ===================================================================== */
+var EN=new Panel("enip");
+var EN_K=40; /* screen ms per real ms */
+EN.reset=function(){
+  var P=this;P.clear();
+  P.sc=P.node(40,120,250,170,"Scanner","the controller");
+  var rpi=P.rpi||20;
+  P.con=[
+    {name:"drive",label:"Adapter: drive",rpi:rpi,n:P.node(720,34,240,120,"Adapter: drive","outputs: speed, run"),
+      o1:{x:290,y:160},o2:{x:720,y:70},i1:{x:720,y:120},i2:{x:290,y:200},ty:178},
+    {name:"I/O block",label:"Adapter: I/O block",rpi:50,n:P.node(720,246,240,120,"Adapter: I/O block","16 inputs, 16 outputs"),
+      o1:{x:290,y:220},o2:{x:720,y:290},i1:{x:720,y:340},i2:{x:290,y:260},ty:232}
+  ];
+  P.con.forEach(function(c){
+    c.w1=P.wire(c.o1.x,c.o1.y,c.o2.x,c.o2.y);c.w2=P.wire(c.i1.x,c.i1.y,c.i2.x,c.i2.y);
+    c.st="closed";c.acc=0;c.since=0;c.cut=false;
+    c.txt=P.text(52,c.ty,"");
+    c.bar=P.bar(52,c.ty+7,150);
+    c.dt=P.text(c.n.x+10,c.n.y+62,"","b");
+    c.dt2=P.text(c.n.x+10,c.n.y+82,"","soft");
+    P.open(c);
+  });
+  P.text(505,24,"cyclic I/O: a packet each way, every RPI","soft","middle");
+  press($("en-cut"),false);$("en-cut").textContent="Pull the drive's cable";
+  setMsg("en-msg-box","warn","First the scanner opens each connection with a Forward Open over TCP, which carries the RPI and the timeout. After that the traffic never stops. Change the drive's RPI, or pull its cable and watch the timeout bar in the scanner.");
+};
+EN.open=function(c){
+  var P=this;c.st="opening";c.since=0;c.acc=0;c.n.set("");
+  P.send(c.o1,c.o2,"Forward Open · RPI "+c.rpi+" ms · x4","tcp",900,function(){
+    P.send(c.i1,c.i2,"OK, connection open","tcp",900,function(){
+      if(c.st!=="opening")return;
+      c.st="open";c.since=0;c.acc=c.rpi*EN_K;c.n.set("ok");
+    });
+  },c.cut?{dieAt:0.5}:null);
+  if(c.cut)P.after(2600,function(){if(c.cut&&c.st==="opening")P.open(c);});
+};
+EN.tick=function(dt){
+  var P=this;
+  P.con.forEach(function(c){
+    var per=c.rpi*EN_K;
+    if(c.st==="open"){
+      c.acc+=dt;c.since+=dt;
+      if(c.acc>=per){
+        c.acc-=per;
+        P.send(c.o1,c.o2,"out","req",620,null,c.cut?{dieAt:0.5}:null);
+        if(!c.cut)P.send(c.i1,c.i2,"in","rep",620,function(){c.since=0;});
+      }
+      var f=c.since/(4*per);
+      c.bar.set(f>0.3?f:0,f>0.6);
+      c.txt.textContent=c.name+": connected, RPI "+c.rpi+" ms";c.txt.setAttribute("class","t");
+      c.dt.textContent="in data exchange";c.dt.setAttribute("class","t good");
+      c.dt2.textContent="a fresh output every "+c.rpi+" ms";
+      if(c.since>=4*per){
+        c.st="fault";c.n.set("flt");P.sc.flash("flt",700);
+        setMsg("en-msg-box","bad","Four RPIs passed with nothing from the "+c.name+", so the connection timed out. The scanner sets the module fault for that connection (code 16#0203), and its input tags hold their last values unless your logic checks the fault. The drive, hearing nothing, goes to the fault action it was configured with.");
+      }
+    }else if(c.st==="fault"){
+      c.bar.set(1,true);
+      c.txt.textContent=c.name+": CONNECTION FAULT 16#0203";c.txt.setAttribute("class","t bad");
+      c.dt.textContent="no packets from the scanner";c.dt.setAttribute("class","t bad");
+      c.dt2.textContent="fault action: stop";
+    }else{
+      c.bar.set(0);
+      c.txt.textContent=c.name+": opening the connection";c.txt.setAttribute("class","t soft");
+      c.dt.textContent="waiting for a connection";c.dt.setAttribute("class","t soft");
+      c.dt2.textContent="";
+    }
+  });
+};
+seg("en-rpi",function(v){
+  var c=EN.con[0];EN.rpi=+v;c.rpi=+v;
+  if(!c.cut){EN.open(c);setMsg("en-msg-box","warn","The RPI is part of the connection, so changing it means opening the connection again. At "+v+" ms the drive gets "+Math.round(1000/v)+" fresh outputs a second, and every one of them is traffic on the wire whether the speed reference changed or not.");}
+});
+$("en-cut").addEventListener("click",function(){
+  var c=EN.con[0];c.cut=!c.cut;press(this,c.cut);
+  this.textContent=c.cut?"Plug the drive's cable back in":"Pull the drive's cable";
+  c.w1.setAttribute("class","wire"+(c.cut?" cut":""));c.w2.setAttribute("class","wire"+(c.cut?" cut":""));
+  if(EN.cx){EN.cx.parentNode.removeChild(EN.cx);EN.cx=null;}
+  if(c.cut){EN.cx=EN.cross(505,115);setMsg("en-msg-box","warn","Cable pulled. The scanner is not told. It notices because the drive's packets stop arriving, and it waits four RPIs before it calls the connection lost. The I/O block is a separate connection and carries on.");}
+  else{setMsg("en-msg-box","good","Cable back. Nothing resumes by itself: the scanner has to open the connection again with a new Forward Open, and it keeps trying until that works.");EN.open(c);}
+});
+$("en-msg").addEventListener("click",function(){
+  var c=EN.con[0],a={x:290,y:180},b={x:720,y:95};
+  setMsg("en-msg-box","warn","A MSG instruction is explicit messaging: one request over TCP, built and sent when the rung goes true. Here it asks the drive for a parameter that is not in the cyclic data.");
+  EN.send(a,b,"MSG: get motor current","tcp",1000,function(){
+    EN.send(b,a,"12.4 A","tcp",1000,function(){
+      setMsg("en-msg-box","good","Reply: 12.4 A, and the MSG's DN bit comes on. One question, one answer, no timer. Use it for things you need now and then. Use the cyclic connection for things the machine needs every scan.");
+    });
+  },c.cut?{dieAt:0.5}:null);
+  if(c.cut)EN.after(2400,function(){setMsg("en-msg-box","bad","No reply. After its own timeout the MSG sets its ER bit. Your logic has to look at ER and decide what to do, which is exercise 8 in Chapter 16.");});
+});
+
+/* =====================================================================
+   3. PROFINET
+   ===================================================================== */
+var PN=new Panel("profinet");
+var PN_PER=760;
+PN.reset=function(){
+  var P=this,i;P.clear();
+  P.ct=P.node(40,110,230,170,"IO controller","the PLC");
+  P.dv=P.node(700,60,270,290,"IO device: a drive","");
+  P.a1={x:270,y:150};P.a2={x:700,y:150};P.b1={x:270,y:240};P.b2={x:700,y:240};
+  P.wa=P.wire(P.a1.x,P.a1.y,P.a2.x,P.a2.y);P.wb=P.wire(P.b1.x,P.b1.y,P.b2.x,P.b2.y,"dash");
+  P.text(485,128,"Ethernet frames only: find by name, then real-time data","soft","middle");
+  P.text(485,268,"through IP: connect, parameters, web pages, everything else","soft","middle");
+  P.text(485,286,"(same cable, drawn apart)","soft","middle");
+  P.st1=P.text(52,176,"","b");P.st2=P.text(52,198,"","soft");
+  P.wd=P.text(52,236,"watchdog: missed 0 of 3","soft");P.wbar=P.bar(52,244,150);
+  P.nm=P.text(712,98,"","b");P.ip=P.text(712,118,"","soft");P.ds=P.text(712,140,"","soft");
+  P.text(712,176,"What handles the frame inside the device","soft");
+  var names=["Application: the drive's I/O data","TCP / UDP","IP","Ethernet"];
+  P.lay=[];
+  for(i=0;i<4;i++){
+    var r=S("rect",{x:712,y:186+i*38,width:246,height:32,rx:3,"class":"lay"},P.bg);
+    S("text",{x:722,y:207+i*38,"class":"t"},P.bg,names[i]);P.lay.push(r);
+  }
+  P.name="conveyor-drive";P.cut=false;P.phase="";P.acc=0;P.since=0;P.addr="";P.failed=false;
+  press($("pn-cut"),false);$("pn-cut").textContent="Pull the cable";$("pn-name").disabled=true;
+  setMsg("pn-msg","warn","Start-up first. The controller does not look for an address. It asks the whole network for a device called conveyor-drive, and the device with that name answers. Then it gets an IP address, then its parameters, and only then does cyclic data begin.");
+  P.startUp();
+};
+PN.hit=function(which,cls){
+  var P=this;P.lay.forEach(function(r,i){r.setAttribute("class","lay"+(which.indexOf(i)>=0?" "+cls:""));});
+  P.hitT=P.t+330;
+};
+PN.startUp=function(){
+  var P=this;P.phase="find";P.addr="";P.since=0;P.ct.set(P.failed?"flt":"");P.dv.set(P.failed?"flt":"");
+  var run=P.run=(P.run||0)+1;
+  function live(){return P.run===run&&!P.cut;}
+  P.send(P.a1,P.a2,"DCP: who is 'conveyor-drive'?","tcp",1000,function(){
+    if(!live())return;
+    P.hit([3,0],"hit2");
+    if(P.name!=="conveyor-drive"){
+      P.phase="lost";P.ct.set("flt");
+      setMsg("pn-msg","bad","Nobody answered. The spare is powered, wired and healthy, and the controller cannot use it, because it has no name. The controller keeps asking. On an S7-1200 this is the red ERROR light and a station shown as not reachable. Assign the name.");
+      P.after(1500,function(){if(live()&&P.phase==="lost")P.startUp();});
+      return;
+    }
+    P.send(P.a2,P.a1,"here: MAC 00:1B:1B:4C:22:07","tcp",1000,function(){
+      if(!live())return;
+      P.phase="addr";
+      P.send(P.a1,P.a2,"DCP: your IP is 192.168.0.12","tcp",1000,function(){
+        if(!live())return;
+        P.addr="192.168.0.12";P.hit([3,0],"hit2");P.phase="conn";
+        P.send(P.b1,P.b2,"Connect + parameters","tcp",1000,function(){
+          if(!live())return;
+          P.hit([3,2,1,0],"hit2");
+          P.send(P.b2,P.b1,"ready","tcp",900,function(){
+            if(!live())return;
+            P.phase="run";P.failed=false;P.acc=PN_PER;P.since=0;P.ct.set("ok");P.dv.set("ok");
+            setMsg("pn-msg","good","In data exchange. Every update time the controller sends the outputs and the device sends the inputs, each as an Ethernet frame that skips IP and TCP (watch the stack on the right). Now break something.");
+          });
+        });
+      });
+    });
+  },P.cut?{dieAt:0.5}:null);
+  if(P.cut)P.after(2600,function(){if(P.run===run&&P.cut)P.startUp();});
+};
+PN.tick=function(dt){
+  var P=this;
+  if(P.hitT&&P.t>=P.hitT){P.hitT=0;P.lay.forEach(function(r){r.setAttribute("class","lay");});}
+  P.nm.textContent="device name: "+(P.name||"(none)");
+  P.nm.setAttribute("class","t "+(P.name==="conveyor-drive"?"b":"bad"));
+  P.ip.textContent="IP address: "+(P.addr||"0.0.0.0, not set");
+  var missed=0;
+  if(P.phase==="run"){
+    P.acc+=dt;P.since+=dt;
+    if(P.acc>=PN_PER){
+      P.acc-=PN_PER;
+      P.send(P.a1,P.a2,"outputs","req",560,function(){if(!P.cut)P.hit([3,0],"hit");},P.cut?{dieAt:0.5}:null);
+      if(!P.cut)P.send(P.a2,P.a1,"inputs","rep",560,function(){P.since=0;});
+    }
+    missed=Math.min(3,Math.floor(Math.max(0,P.since-700)/PN_PER));
+    P.st1.textContent="in data exchange";P.st1.setAttribute("class","t good");
+    P.st2.textContent="update time 2 ms";
+    P.ds.textContent="in data exchange";
+    if(missed>=3){
+      P.failed=true;P.startUp();
+      setMsg("pn-msg","bad","Three update times with no frame, so the watchdog expired. The controller reports a station failure and calls OB86 if the program has one. The device's inputs read as zero in the controller, and the drive carries out its own reaction to losing the controller. Plug the cable back in.");
+    }
+  }else if(P.failed&&P.cut){
+    missed=3;
+    P.st1.textContent="STATION FAILURE";P.st1.setAttribute("class","t bad");
+    P.st2.textContent="still looking for conveyor-drive";
+    P.ds.textContent="no controller: stopped";
+  }else if(P.phase==="lost"){
+    P.st1.textContent="DEVICE NOT FOUND";P.st1.setAttribute("class","t bad");
+    P.st2.textContent="asking for conveyor-drive";
+    P.ds.textContent="waiting to be found";
+  }else{
+    P.st1.textContent="starting up";P.st1.setAttribute("class","t b");
+    P.st2.textContent=P.phase==="find"?"looking for conveyor-drive":P.phase==="addr"?"giving it an address":"sending parameters";
+    P.ds.textContent=P.phase==="conn"?"taking its parameters":"waiting to be found";
+  }
+  P.wd.textContent="watchdog: missed "+missed+" of 3";
+  P.wbar.set(missed/3,missed>=2);
+};
+$("pn-swap").addEventListener("click",function(){
+  PN.name="";PN.addr="";$("pn-name").disabled=false;
+  setMsg("pn-msg","warn","The old drive failed, and a new one of the same model is wired in its place. It came out of the box with no device name. Watch the controller look for it.");
+  PN.startUp();
+});
+$("pn-name").addEventListener("click",function(){
+  PN.name="conveyor-drive";this.disabled=true;
+  setMsg("pn-msg","good","Name assigned (in TIA Portal: Online, Assign device name). The controller's next call gets an answer. If the configuration has topology and automatic replacement set up, the controller can do this step for you, using the neighbours to work out which device was swapped.");
+  if(PN.phase==="lost"||PN.phase==="find")PN.startUp();
+});
+$("pn-cut").addEventListener("click",function(){
+  var P=PN;P.cut=!P.cut;press(this,P.cut);this.textContent=P.cut?"Plug the cable back in":"Pull the cable";
+  P.wa.setAttribute("class","wire"+(P.cut?" cut":""));P.wb.setAttribute("class","wire"+(P.cut?" cut":" dash"));
+  if(P.cx){P.cx.parentNode.removeChild(P.cx);P.cx=null;}
+  if(P.cut){P.cx=P.cross(485,150);setMsg("pn-msg","warn","Cable pulled. Count the missed update times in the controller.");}
+  else{setMsg("pn-msg","good","Cable back. The controller never stopped looking, so the whole start-up runs again by itself: find by name, address, parameters, data.");P.startUp();}
+});
+$("pn-web").addEventListener("click",function(){
+  var P=PN;
+  if(P.cut||!P.addr){setMsg("pn-msg","bad","The drive has no connection or no IP address yet, so there is no page to open.");return;}
+  setMsg("pn-msg","warn","A browser on your laptop asks the drive for its web page. That is ordinary TCP/IP on the same cable and the same switch, and it climbs every layer of the stack. The real-time frames keep going past it.");
+  P.send(P.b1,P.b2,"HTTP: get the status page","tcp",1100,function(){
+    P.hit([3,2,1,0],"hit2");
+    P.send(P.b2,P.b1,"the page","tcp",1100,null);
+  });
+});
+
+/* =====================================================================
+   4. ETHERCAT
+   ===================================================================== */
+var EC=new Panel("ethercat");
+EC.n=5;EC.mode="fly";EC.last={fly:0,poll:0};
+EC.reset=function(){
+  var P=this,i;P.clear();
+  P.main=P.node(30,140,160,120,"Main device","the controller");
+  P.dev=[];
+  var x0=250,x1=950,gap=(x1-x0)/P.n,w=Math.min(84,gap-14);
+  P.yo=180;P.yb=228;
+  for(i=0;i<P.n;i++){
+    var cx=x0+gap*(i+0.5);
+    var r=S("rect",{x:cx-w/2,y:150,width:w,height:108,rx:4,"class":"n-box"},P.bg);
+    S("text",{x:cx,y:142,"class":"t b","text-anchor":"middle"},P.bg,"device "+(i+1));
+    P.dev.push({cx:cx,r:r,done:false});
+  }
+  P.xe=P.dev[P.n-1].cx;
+  S("path",{d:"M190 "+P.yo+" H"+P.xe+" V"+P.yb+" H190","class":"wire"},P.bg);
+  P.text(210,172,"out","soft");P.text(210,246,"back","soft");
+  P.info=P.text(30,300,"","b");P.cmp=P.text(30,324,"","soft");P.cmp2=P.text(30,346,"","soft");
+  /* the frame, drawn large, so the slots can be read */
+  P.text(250,34,"The frame, enlarged: one slot per device","b");
+  var bw=Math.min(70,560/P.n);P.big=[];
+  S("rect",{x:250,y:46,width:76,height:40,"class":"cell",fill:"var(--panel)"},P.bg);P.text(288,71,"header","soft","middle");
+  for(i=0;i<P.n;i++){P.big.push(S("rect",{x:326+i*bw,y:46,width:bw,height:40,"class":"cell out"},P.bg));P.text(326+i*bw+bw/2,71,String(i+1),"b","middle");}
+  S("rect",{x:326+P.n*bw,y:46,width:60,height:40,"class":"cell",fill:"var(--panel)"},P.bg);P.text(356+P.n*bw,71,"check","soft","middle");
+  P.bigNote=P.text(250,106,"","soft");
+  P.fr=null;P.cyc=0;
+  if(P.mode==="fly"){P.startFly();setMsg("ec-msg","warn","One frame leaves the main device carrying a slot for every device. Watch each slot turn green as the frame passes its device: outputs taken out, inputs put in, and the frame never stops. Then try the polled way with the same devices.");}
+  else{P.startPoll();setMsg("ec-msg","warn","The same devices, asked one at a time the way a polled network does it: a request out and a reply back for each. Count the frames, and compare the time for a full cycle. Then add devices.");}
+};
+EC.startFly=function(){
+  var P=this,i,cw=Math.max(9,Math.min(16,Math.floor(150/P.n)));
+  P.t0=P.t;P.s=0;P.cw=cw;
+  P.dev.forEach(function(d){d.done=false;});
+  P.big.forEach(function(b){b.setAttribute("class","cell out");});
+  var g=S("g",{},P.fg),fw=cw*P.n;
+  S("rect",{x:-fw/2-12,y:-12,width:12,height:24,"class":"cell",fill:"var(--panel)"},g);
+  P.cells=[];
+  for(i=0;i<P.n;i++)P.cells.push(S("rect",{x:-fw/2+i*cw,y:-12,width:cw,height:24,"class":"cell out"},g));
+  S("rect",{x:fw/2,y:-12,width:10,height:24,"class":"cell",fill:"var(--panel)"},g);
+  P.fr=g;P.fw=fw;P.len=(P.xe-190)*2+(P.yb-P.yo);
+};
+EC.startPoll=function(){
+  var P=this;P.t0=P.t;P.pi=0;P.fr=null;
+  P.dev.forEach(function(d){d.done=false;d.r.setAttribute("class","n-box");});
+  P.big.forEach(function(b){b.setAttribute("class","cell out");});
+  P.pollOne();
+};
+EC.pollOne=function(){
+  var P=this,i=P.pi,d=P.dev[i],dur=(d.cx-190)/0.42;
+  P.send({x:190,y:P.yo},{x:d.cx,y:P.yo},"dev "+(i+1)+"?","req",dur,function(){
+    d.r.setAttribute("class","n-box ok");P.big[i].setAttribute("class","cell in");
+    P.after(120,function(){
+      P.send({x:d.cx,y:P.yb},{x:190,y:P.yb},"dev "+(i+1)+" in","rep",dur,function(){
+        P.pi++;
+        if(P.pi>=P.n){P.endCycle();P.after(650,function(){if(EC.mode==="poll")P.startPoll();});}
+        else P.pollOne();
+      });
+    });
+  });
+};
+EC.endCycle=function(){
+  var P=this;P.last[P.mode]=(P.t-P.t0)/1000;P.cyc++;P.main.flash("ok",380);
+  if(P.last.fly&&P.last.poll){
+    var k=P.last.poll/P.last.fly;
+    setMsg("ec-msg","good","Same "+P.n+" devices. On the fly: 1 frame, "+P.last.fly.toFixed(1)+" s on this screen. One at a time: "+(2*P.n)+" frames, "+P.last.poll.toFixed(1)+" s. That is "+k.toFixed(1)+" times as long, and the gap widens with every device you add. The frame also brings every input back from the same instant, which matters when eight servo axes have to move together.");
+  }
+};
+EC.tick=function(dt){
+  var P=this,i;
+  if(P.mode==="fly"&&P.fr){
+    P.s+=dt*0.42;
+    var s=P.s,leg=P.xe-190,x,y;
+    if(s<leg){x=190+s;y=P.yo;}
+    else if(s<leg+(P.yb-P.yo)){x=P.xe;y=P.yo+(s-leg);}
+    else{x=P.xe-(s-leg-(P.yb-P.yo));y=P.yb;}
+    P.fr.setAttribute("transform","translate("+x.toFixed(1)+","+y.toFixed(1)+")");
+    if(s<leg+P.fw/2){
+      for(i=0;i<P.n;i++){
+        var d=P.dev[i];
+        /* slot i reaches device i when its own position along the frame passes the device */
+        var slotX=x-P.fw/2+(i+0.5)*P.cw;
+        if(!d.done&&(slotX>=d.cx||s>=leg)){d.done=true;P.cells[i].setAttribute("class","cell in");P.big[i].setAttribute("class","cell in");(function(d){d.r.setAttribute("class","n-box ok");P.after(380,function(){d.r.setAttribute("class","n-box");});})(d);}
+      }
+    }
+    if(s>=P.len){
+      P.fr.parentNode.removeChild(P.fr);P.fr=null;P.endCycle();
+      P.after(650,function(){if(EC.mode==="fly")P.startFly();});
+    }
+  }
+  P.bigNote.textContent=P.mode==="fly"?"amber: outputs on their way to a device.  green: that device's inputs on their way home.":"polled: each slot is filled by its own request and reply, one device after another.";
+  P.info.textContent=P.mode==="fly"?"Frames on the wire per cycle: 1, for all "+P.n+" devices":"Frames on the wire per cycle: "+(2*P.n)+"  (a request and a reply for each of "+P.n+" devices)";
+  P.cmp.textContent="Last full cycle, on the fly: "+(P.last.fly?P.last.fly.toFixed(1)+" s on this screen":"not run yet");
+  P.cmp2.textContent="Last full cycle, one at a time: "+(P.last.poll?P.last.poll.toFixed(1)+" s on this screen":"not run yet");
+};
+seg("ec-mode",function(v){EC.mode=v;EC.reset();});
+$("ec-less").addEventListener("click",function(){if(EC.n>2){EC.n--;EC.last={fly:0,poll:0};EC.reset();}});
+$("ec-more").addEventListener("click",function(){if(EC.n<10){EC.n++;EC.last={fly:0,poll:0};EC.reset();}});
+
+/* =====================================================================
+   5. OPC UA
+   ===================================================================== */
+var UA=new Panel("opcua");
+UA.reset=function(){
+  var P=this,i;P.clear();
+  P.cl=P.node(30,30,330,340,"Client","SCADA, a historian, an MES, a script");
+  P.sv=P.node(650,30,320,340,"Server","in the controller, or a gateway beside it");
+  P.q1={x:360,y:120};P.q2={x:650,y:120};P.r1={x:650,y:190};P.r2={x:360,y:190};
+  P.wire(P.q1.x,P.q1.y,P.q2.x,P.q2.y);P.wire(P.r1.x,P.r1.y,P.r2.x,P.r2.y);
+  P.text(505,100,"asks","soft","middle");P.text(505,214,"answers, and tells","soft","middle");
+  P.text(662,96,"Address space","b");
+  var tree=["Objects","  PumpStation","    Pump1   (a PumpType)","      Running   Boolean","      Flow      Double, gal/min","      Starts    Int32"];
+  for(i=0;i<tree.length;i++)S("text",{x:662,y:118+i*20,"class":"t m"},P.bg,tree[i]);
+  P.text(662,262,"Live values in the PLC","b");
+  P.v1=P.text(662,284,"","m");P.v2=P.text(662,304,"","m");P.v3=P.text(662,324,"","m");
+  P.sb=P.text(662,352,"","soft");
+  P.lines=[];for(i=0;i<13;i++)P.lines.push(S("text",{x:42,y:112+i*19,"class":"t m"},P.bg,""));
+  P.text(42,92,"What the client knows","b");
+  P.flow=41.8;P.bad=false;P.con=false;P.brw=false;P.sub=false;P.busy=false;P.rd=null;P.subv=null;P.demo=false;
+  press($("ua-brk"),false);
+  P.know();P.btn();
+  setMsg("ua-msg","warn","The client starts with one thing: the server's address. Press the buttons in order, or press Run it for me. Then change the flow in the PLC before and after subscribing and compare what goes over the wire.");
+};
+UA.q=function(){return this.bad?"Bad, sensor failure":"Good";};
+UA.know=function(){
+  var P=this,L=["opc.tcp://192.168.0.1:4840"];
+  if(!P.con)L.push("","nothing else yet");
+  else{
+    L.push("session: open, signed, encrypted","");
+    if(!P.brw)L.push("has not looked at what is there");
+    else L.push("PumpStation","  Pump1  (a PumpType)","    Running  Boolean","    Flow     Double, gal/min","    Starts   Int32");
+    if(P.rd)L.push("","read once: Flow "+P.rd);
+    if(P.sub)L.push("","subscribed to Flow:",P.subv?"  "+P.subv:"  waiting for the first value");
+  }
+  for(var i=0;i<P.lines.length;i++){P.lines[i].textContent=L[i]||"";}
+};
+UA.btn=function(){
+  var P=this,b=P.busy;
+  $("ua-con").disabled=b||P.con;$("ua-brw").disabled=b||!P.con||P.brw;
+  $("ua-rd").disabled=b||!P.brw;$("ua-sub").disabled=b||!P.brw||P.sub;$("ua-demo").disabled=b||P.demo;
+};
+UA.tick=function(){
+  var P=this;
+  P.v1.textContent="Running  true";
+  P.v2.textContent="Flow     "+(P.bad?"0.0 ":P.flow.toFixed(1)+" ")+" "+P.q();
+  P.v2.setAttribute("class","t m"+(P.bad?" bad":""));
+  P.v3.textContent="Starts   318";
+  P.sb.textContent=P.sub?"1 subscription: Flow, report on change":"no subscriptions";
+};
+UA.val=function(short){return (this.bad?"0.0":this.flow.toFixed(1))+" gal/min, "+(short?(this.bad?"Bad":"Good"):this.q())+", "+clockStr(this.t);};
+UA.ask=function(q,a,then){
+  var P=this;P.busy=true;P.btn();
+  P.send(P.q1,P.q2,q,"req",1000,function(){
+    P.sv.flash("hot",240);
+    P.after(240,function(){P.send(P.r1,P.r2,a(),"rep",1000,function(){P.busy=false;then();P.know();P.btn();});});
+  });
+};
+UA.doCon=function(done){
+  var P=this;P.busy=true;P.btn();
+  P.send(P.q1,P.q2,"open secure channel + certificate","tcp",1000,function(){
+    P.send(P.r1,P.r2,"server certificate, channel open","tcp",1000,function(){
+      P.send(P.q1,P.q2,"create session: user sign-in","tcp",900,function(){
+        P.send(P.r1,P.r2,"session active","tcp",900,function(){
+          P.con=true;P.busy=false;P.know();P.btn();
+          setMsg("ua-msg","good","Connected. Before any data moved, the two ends exchanged certificates, agreed on encryption and signed a user in. Modbus, EtherNet/IP and PROFINET I/O do none of that by default. For data leaving the control network, this is the part that matters most.");
+          if(done)done();
+        });
+      });
+    });
+  });
+};
+UA.doBrw=function(done){
+  var P=this;
+  P.ask("Browse: what is under Objects?",function(){return "PumpStation > Pump1 > 3 variables";},function(){
+    P.brw=true;
+    setMsg("ua-msg","good","The client did not need a tag list from anybody. It asked, and the server described itself: a pump station, a pump of a known type, three variables with their data types and the flow's unit. That self-description is the information model, and it is the reason a new client can be pointed at a machine it has never seen.");
+    if(done)done();
+  });
+};
+UA.doRd=function(done){
+  var P=this;
+  P.ask("Read: Pump1.Flow",function(){return P.val(true);},function(){
+    P.rd=P.val();
+    setMsg("ua-msg","good","One read, one answer, and the answer is more than a number: the value, its quality and the time the server stamped it. It is also already old. A read tells you what was true when you asked.");
+    if(done)done();
+  });
+};
+UA.doSub=function(done){
+  var P=this;
+  P.ask("Subscribe: Flow, tell me on change",function(){return "subscription 1 created";},function(){
+    P.sub=true;
+    setMsg("ua-msg","good","Subscribed. From here the server watches Flow for the client and sends a notification when it changes. Now change the flow in the PLC.");
+    P.after(500,function(){P.notify();});
+    if(done)done();
+  });
+};
+UA.notify=function(){
+  var P=this,v=P.val();
+  P.send(P.r1,P.r2,"Flow "+P.val(true),P.bad?"bad":"rep",1000,function(){
+    P.subv=v;P.know();
+  });
+};
+UA.change=function(){
+  var P=this;P.flow=Math.round((P.flow+(Math.random()<0.5?-1:1)*(0.6+Math.random()*1.8))*10)/10;
+  P.sv.flash("hot",300);
+  if(P.sub){P.after(300,function(){P.notify();});
+    setMsg("ua-msg","good","The value changed in the PLC and the server told the client, with the quality and the time. Nobody polled. Leave the flow alone and nothing is sent.");}
+  else setMsg("ua-msg","bad","The flow changed in the PLC. Nobody asked and nobody subscribed, so nothing went over the wire."+(P.rd?" The client is still holding the number it read earlier.":""));
+};
+$("ua-con").addEventListener("click",function(){UA.doCon();});
+$("ua-brw").addEventListener("click",function(){UA.doBrw();});
+$("ua-rd").addEventListener("click",function(){UA.doRd();});
+$("ua-sub").addEventListener("click",function(){UA.doSub();});
+$("ua-chg").addEventListener("click",function(){UA.change();});
+$("ua-brk").addEventListener("click",function(){
+  var P=UA;P.bad=!P.bad;press(this,P.bad);this.textContent=P.bad?"Repair the transmitter's wire":"Break the flow transmitter's wire";
+  P.sv.flash(P.bad?"flt":"ok",400);
+  if(P.sub){P.after(300,function(){P.notify();});
+    setMsg("ua-msg",P.bad?"bad":"good",P.bad?"The 4 to 20 mA loop is open. The server still has a number, and it marks that number Bad. A client that looks at the quality will not trend, total or alarm on a reading that means nothing. Session 13's broken loop, carried all the way up.":"Wire repaired. The next notification carries Good again.");}
+  else setMsg("ua-msg","warn",P.bad?"The server now marks Flow as Bad. No client is subscribed, so nobody has been told. Read it, or subscribe.":"Wire repaired.");
+});
+$("ua-demo").addEventListener("click",function(){
+  var P=UA;P.demo=true;P.btn();
+  function wait(ms,f){P.after(ms,f);}
+  function go(){
+    if(!P.con)return P.doCon(function(){wait(1300,go);});
+    if(!P.brw)return P.doBrw(function(){wait(1900,go);});
+    if(!P.rd)return P.doRd(function(){wait(1900,go);});
+    if(!P.sub)return P.doSub(function(){wait(3200,function(){P.change();wait(3400,function(){P.change();P.demo=false;P.btn();});});});
+    P.change();P.demo=false;P.btn();
+  }
+  go();
+});
+
+/* =====================================================================
+   6. MQTT
+   ===================================================================== */
+var MQ=new Panel("mqtt");
+function topicMatch(filter,topic){
+  var f=filter.split("/"),t=topic.split("/"),i;
+  for(i=0;i<f.length;i++){
+    if(f[i]==="#")return true;
+    if(i>=t.length)return false;
+    if(f[i]!=="+"&&f[i]!==t[i])return false;
+  }
+  return f.length===t.length;
+}
+var T_FLOW="plant/line1/pump1/flow",T_ST="plant/line1/pump1/status";
+MQ.reset=function(){
+  var P=this,i;P.clear();
+  P.pub=P.node(14,140,216,120,"Publisher","the pump station PLC");
+  P.pv=P.text(24,206,"","b");P.pc=P.text(24,226,"","soft");P.pc2=P.text(24,244,"","soft");
+  P.br=P.node(420,120,200,160,"Broker","everyone connects here");
+  P.text(430,184,"retained (last value kept)","soft");
+  P.r1=P.text(430,204,"","m");P.r2=P.text(430,222,"","m");
+  P.ka=P.text(430,250,"","soft");P.kbar=P.bar(430,258,150);
+  P.p1={x:230,y:200};P.p2={x:420,y:200};
+  P.pw=P.wire(P.p1.x,P.p1.y,P.p2.x,P.p2.y);
+  var defs=[["Historian","plant/#"],["Dashboard",T_FLOW],["Maintenance app","plant/+/+/status"],["Phone",T_FLOW]];
+  P.subs=[];
+  for(i=0;i<4;i++){
+    var y=14+i*96,n=P.node(756,y,230,82,defs[i][0],"");
+    var s={n:n,name:defs[i][0],filter:defs[i][1],on:i<3,last:{},
+      a:{x:620,y:150+i*33},b:{x:756,y:y+41}};
+    s.w=P.wire(s.a.x,s.a.y,s.b.x,s.b.y);
+    s.ft=n.sub;s.lt=P.text(766,y+58,"","m");s.lt2=P.text(766,y+74,"","m");
+    P.subs.push(s);
+  }
+  P.subs[3].n.set("ghost");
+  P.flow=41.8;P.pubd=null;P.status="running";P.cut=false;P.conn=false;P.ret={};P.seen=0;P.sent=0;P.drift=true;P.dacc=0;P.quiet=0;P.willSent=false;
+  press($("mq-drift"),true);press($("mq-flt"),false);press($("mq-cut"),false);$("mq-cut").textContent="Cut the PLC's connection";$("mq-late").disabled=false;
+  setMsg("mq-msg","warn","Everyone connects to the broker, and every connection is opened from the client's side. Subscribers say which topics they want. The publisher sends a value only when it has changed enough to matter. Watch which subscribers get which message.");
+  P.connectPub(true);
+  P.subs.forEach(function(s,i){if(s.on)P.after(300+i*350,function(){P.join(s);});});
+};
+MQ.join=function(s){
+  var P=this;
+  P.send(s.b,s.a,"CONNECT","tcp",800,function(){
+    P.send(s.b,s.a,"SUBSCRIBE "+s.filter,"tcp",900,function(){
+      s.sub=true;s.n.set("");
+      /* retained messages that match are delivered at once */
+      [T_FLOW,T_ST].forEach(function(tp){if(P.ret[tp]!=null&&topicMatch(s.filter,tp))P.deliver(s,tp,P.ret[tp]);});
+    });
+  });
+};
+MQ.connectPub=function(first){
+  var P=this;
+  P.send(P.p1,P.p2,"CONNECT + last will","tcp",1000,function(){
+    P.conn=true;P.quiet=0;P.willSent=false;
+    P.publish(T_ST,P.status==="running"?"online":P.status);
+    P.after(500,function(){P.publish(T_FLOW,P.flow.toFixed(1));});
+    if(!first)setMsg("mq-msg","good","Reconnected, and the first thing the publisher does is announce itself again: status online, then its current values. Sparkplug B calls that a birth certificate.");
+  });
+};
+MQ.short=function(tp){return tp.split("/").pop();};
+MQ.publish=function(tp,val){
+  var P=this;
+  if(tp===T_FLOW)P.pubd=parseFloat(val);
+  if(P.cut||!P.conn){P.send(P.p1,P.p2,P.short(tp)+" = "+val,"req",800,null,{dieAt:0.5});return;}
+  P.sent++;
+  P.send(P.p1,P.p2,"PUBLISH "+P.short(tp)+" = "+val,"req",800,function(){
+    P.quiet=0;P.fan(tp,val,"rep");
+  });
+};
+MQ.fan=function(tp,val,cls){
+  var P=this;P.ret[tp]=val;P.br.flash("hot",220);
+  P.subs.forEach(function(s){if(s.sub&&topicMatch(s.filter,tp))P.deliver(s,tp,val,cls);});
+};
+MQ.deliver=function(s,tp,val,cls){
+  var P=this;
+  P.send(s.a,s.b,P.short(tp)+" = "+val,cls||"rep",850,function(){s.last[tp]=val;s.n.flash(cls==="bad"?"flt":"ok",260);});
+};
+MQ.tick=function(dt){
+  var P=this;
+  if(P.drift){
+    P.dacc+=dt;
+    if(P.dacc>=350){P.dacc=0;P.flow=Math.round((P.flow+(Math.random()-0.47)*0.34)*100)/100;P.seen++;
+      if(P.pubd!==null&&Math.abs(P.flow-P.pubd)>=0.5&&P.conn)P.publish(T_FLOW,P.flow.toFixed(1));}
+  }
+  if(P.conn&&!P.cut)P.quiet=0;
+  if(P.cut&&P.conn){
+    P.quiet+=dt;
+    if(P.quiet>=3200&&!P.willSent){
+      P.willSent=true;P.conn=false;
+      P.fan(T_ST,"offline","bad");
+      setMsg("mq-msg","bad","The broker heard nothing from the publisher for longer than the keep-alive, so it delivered the message the publisher left behind at connect time: status = offline. The maintenance app and the historian now know the data has stopped, which a quiet topic would never have told them. The dashboard only asked for flow, so it still shows the last number as if nothing happened.");
+    }
+  }
+  P.pv.textContent="flow now: "+P.flow.toFixed(2)+" gal/min";
+  P.pc.textContent="values seen by the scan: "+P.seen;
+  P.pc2.textContent="messages published: "+P.sent;
+  P.r1.textContent="flow   = "+(P.ret[T_FLOW]!=null?P.ret[T_FLOW]:"");
+  P.r2.textContent="status = "+(P.ret[T_ST]!=null?P.ret[T_ST]:"");
+  P.r2.setAttribute("class","t m"+(P.ret[T_ST]==="offline"||P.ret[T_ST]==="faulted"?" bad":""));
+  P.ka.textContent=P.cut&&!P.willSent?"publisher has gone quiet":(P.willSent?"publisher: gone, will delivered":"publisher: connected");
+  P.kbar.set(P.cut&&!P.willSent?P.quiet/3200:(P.willSent?1:0),true);
+  P.subs.forEach(function(s){
+    s.ft.textContent=s.sub?"wants: "+s.filter:(s.on?"connecting":"not connected");
+    s.lt.textContent=s.last[T_FLOW]!=null?"flow   = "+s.last[T_FLOW]:"";
+    s.lt2.textContent=s.last[T_ST]!=null?"status = "+s.last[T_ST]:"";
+    s.lt2.setAttribute("class","t m"+(s.last[T_ST]==="offline"||s.last[T_ST]==="faulted"?" bad":""));
+  });
+};
+$("mq-drift").addEventListener("click",function(){
+  MQ.drift=!MQ.drift;press(this,MQ.drift);
+  setMsg("mq-msg","warn",MQ.drift?"The flow is drifting a little on every scan. The publisher sends only when it has moved half a gallon per minute from the last value it sent. Compare the two counters on the left: that difference is report by exception.":"Flow held steady. Nothing is published, because nothing has changed. A cyclic I/O protocol would still be sending the same number many times a second.");
+});
+$("mq-flow").addEventListener("click",function(){
+  var P=MQ;P.flow=Math.round((P.flow+(Math.random()<0.5?-1:1)*(1.5+Math.random()*2))*10)/10;P.seen++;
+  P.publish(T_FLOW,P.flow.toFixed(1));
+  setMsg("mq-msg",P.cut?"bad":"good",P.cut?"The value changed, and the message has nowhere to go. A real publisher or its gateway can store it and send it on reconnect.":"One publish to one topic. The broker looked at each subscriber's filter: the historian (plant/#) and the dashboard got it, and the maintenance app did not, because it only asked for status topics. The publisher has no idea who is listening.");
+});
+$("mq-flt").addEventListener("click",function(){
+  var P=MQ;P.status=P.status==="running"?"faulted":"running";press(this,P.status==="faulted");
+  this.textContent=P.status==="faulted"?"Reset the pump":"Fault the pump";
+  P.publish(T_ST,P.status==="running"?"online":"faulted");
+  setMsg("mq-msg","warn","A status message. The maintenance app's filter is plant/+/+/status: a + stands for exactly one level, so it gets the status of every pump on every line and nothing else. The dashboard does not get this one.");
+});
+$("mq-late").addEventListener("click",function(){
+  var P=MQ,s=P.subs[3];this.disabled=true;s.on=true;
+  setMsg("mq-msg","good","A phone connects and subscribes long after the last flow message was published. The broker kept that message (it was sent with the retain flag), so the phone gets the current value the moment it subscribes and does not have to wait for the next change.");
+  P.join(s);
+});
+$("mq-cut").addEventListener("click",function(){
+  var P=MQ;P.cut=!P.cut;press(this,P.cut);this.textContent=P.cut?"Restore the PLC's connection":"Cut the PLC's connection";
+  P.pw.setAttribute("class","wire"+(P.cut?" cut":""));
+  if(P.cx){P.cx.parentNode.removeChild(P.cx);P.cx=null;}
+  if(P.cut){P.cx=P.cross(325,200);P.quiet=0;setMsg("mq-msg","warn","Connection cut. The subscribers are not connected to the PLC, so none of them can notice. Watch the broker.");}
+  else{P.connectPub(false);}
+});
+
+/* ---------- clock, tabs, embedding ---------- */
+var PANELS={modbus:MB,enip:EN,profinet:PN,ethercat:EC,opcua:UA,mqtt:MQ},ORDER=["modbus","enip","profinet","ethercat","opcua","mqtt"];
+var active=null,paused=false,slow=false,lastT=0;
+function setPanel(p){
+  if(!PANELS[p])p="modbus";
+  ORDER.forEach(function(x){$("p-"+x).classList.toggle("on",x===p);press($("tab-"+x),x===p);});
+  active=PANELS[p];active.reset();fit();
+}
+function frame(now){
+  var dt=lastT?Math.min(60,now-lastT):16;lastT=now;
+  if(active&&!paused)active.step(dt*(slow?0.4:1));
+  requestAnimationFrame(frame);
+}
+Array.prototype.forEach.call(document.querySelectorAll(".js-pause"),function(b){b.addEventListener("click",function(){
+  paused=!paused;Array.prototype.forEach.call(document.querySelectorAll(".js-pause"),function(x){x.textContent=paused?"Play":"Pause";press(x,paused);});});});
+Array.prototype.forEach.call(document.querySelectorAll(".js-slow"),function(b){b.addEventListener("click",function(){
+  slow=!slow;Array.prototype.forEach.call(document.querySelectorAll(".js-slow"),function(x){press(x,slow);});});});
+Array.prototype.forEach.call(document.querySelectorAll(".tabs button"),function(b){b.addEventListener("click",function(){setPanel(b.getAttribute("data-p"));});});
+
+var nm=window.name||"",EMBED=nm.indexOf("embed")===0;
+var ROUTE=(nm.split(":")[1]||"")||(location.hash||"").replace("#","");
+function fit(){
+  if(!EMBED)return;
+  var w=$("wrap"),h=(w.offsetHeight||1)+10;
+  var s=Math.min(innerWidth/1060,innerHeight/h,1.3);
+  w.style.transform="translateX(-50%) scale("+s+")";
+}
+if(EMBED){
+  document.body.classList.add("embed");if(ROUTE)document.body.classList.add("notabs");
+  addEventListener("resize",fit);setTimeout(fit,250);
+  /* hand navigation keys to the deck so its arrow keys keep working after a click in here */
+  addEventListener("keydown",function(e){
+    var tg=e.target&&e.target.tagName;
+    var nav=["ArrowRight","ArrowLeft","PageDown","PageUp","Home","End","Escape","f","F","n","N","o","O"];
+    var ok=nav.indexOf(e.key)>=0&&tg!=="INPUT"&&tg!=="SELECT";
+    if(e.key===" "&&tg!=="BUTTON"&&tg!=="INPUT"&&tg!=="SELECT")ok=true;
+    if(ok){e.preventDefault();parent.postMessage({deckKey:e.key},"*");}
+  });
+}else{
+  window.addEventListener("hashchange",function(){setPanel((location.hash||"").replace("#",""));});
+}
+/* test hook: lets a script advance the clock without waiting for real time */
+window.__bench={panels:PANELS,step:function(ms){var n=Math.ceil(ms/20);for(var i=0;i<n;i++)active.step(20);},get active(){return active;},setPanel:setPanel};
+setPanel(ROUTE);
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

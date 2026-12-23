@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>4-20 mA Flow Loop</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  /* Layout: controls on the left stay in view while the signal path reads top to bottom on the right:
+     transmitter, loop wire, input terminals, then ADC counts, scaling, and the number the program uses. */
+  :root{
+    --ground:#EDEFEE; --panel:#FAFBFA; --ink:#14181D; --soft:#5A646B;
+    --rule:#C6CFD2; --rule-soft:#DFE5E6;
+    --live:#C87A00; --live-soft:#F6E6C8;
+    --fault:#B3261E; --fault-soft:#F8E4E1; --good:#2F7D32; --good-soft:#E3F1E4;
+    --ab:#C8102E; --ab-wash:#FDF2F3; --sie:#007C7C; --sie-wash:#EFF8F8;
+    --liquid:#3F66A0; --liquid-soft:#DCE6F4; --wire:#14181D;
+    color-scheme:light;
+  }
+  @media (prefers-color-scheme: dark){
+    :root:not([data-theme="light"]){
+      --ground:#14181A; --panel:#1C2124; --ink:#E7ECEC; --soft:#98A3A8;
+      --rule:#394246; --rule-soft:#2A3134;
+      --live:#F0A63A; --live-soft:#3A2C12;
+      --fault:#E08C82; --fault-soft:#3A2320; --good:#6FBF73; --good-soft:#1F3321;
+      --ab:#E5586C; --ab-wash:#3A1F23; --sie:#3DB3B3; --sie-wash:#173133;
+      --liquid:#7FA3DB; --liquid-soft:#1F2E45; --wire:#E7ECEC;
+      color-scheme:dark;
+    }
+  }
+  :root[data-theme="dark"]{
+    --ground:#14181A; --panel:#1C2124; --ink:#E7ECEC; --soft:#98A3A8;
+    --rule:#394246; --rule-soft:#2A3134;
+    --live:#F0A63A; --live-soft:#3A2C12;
+    --fault:#E08C82; --fault-soft:#3A2320; --good:#6FBF73; --good-soft:#1F3321;
+    --ab:#E5586C; --ab-wash:#3A1F23; --sie:#3DB3B3; --sie-wash:#173133;
+    --liquid:#7FA3DB; --liquid-soft:#1F2E45; --wire:#E7ECEC;
+    color-scheme:dark;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--ground);color:var(--ink);padding-inline:16px;
+       font:400 15px/1.55 "IBM Plex Sans",system-ui,-apple-system,sans-serif}
+  .wrap{max-width:1100px;margin:0 auto;padding-block:1.75rem 3rem}
+  .eyebrow{font:600 .8rem "Barlow Semi Condensed",system-ui,sans-serif;letter-spacing:.14em;text-transform:uppercase;color:var(--soft);margin:0 0 .35rem}
+  h1{font:700 2.4rem/1.05 "Barlow Semi Condensed",system-ui,sans-serif;margin:0 0 .6rem;text-wrap:balance}
+  h3{font:600 .8rem "Barlow Semi Condensed",system-ui,sans-serif;letter-spacing:.12em;text-transform:uppercase;color:var(--soft);margin:0 0 .5rem}
+  .lede{max-width:68ch;color:var(--soft);margin:0 0 1.4rem}
+  button{font:500 .95rem "IBM Plex Sans",system-ui,sans-serif;cursor:pointer;background:var(--panel);color:var(--ink);
+         border:1.5px solid var(--rule);border-radius:3px;padding:.5rem .95rem}
+  button:hover{border-color:var(--live)}
+  button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--live);outline-offset:2px}
+  button[aria-selected="true"]{background:var(--live-soft);border-color:var(--live)}
+  .layout{display:grid;grid-template-columns:minmax(0,310px) minmax(0,1fr);gap:1rem;align-items:start}
+  @media (max-width:860px){.layout{grid-template-columns:minmax(0,1fr)}}
+  .controls{position:sticky;top:12px}
+  @media (max-width:860px){.controls{position:static}}
+  .panel{background:var(--panel);border:1.5px solid var(--rule);border-radius:3px;padding:1.1rem;min-width:0}
+  .path{display:flex;flex-direction:column;gap:0;min-width:0}
+  label{display:flex;flex-direction:column;gap:.2rem;font-size:.85rem;color:var(--soft);margin-bottom:.7rem}
+  .row2{display:grid;grid-template-columns:1fr 1fr;gap:.6rem}
+  input[type=number],select{font:500 1rem "IBM Plex Mono",ui-monospace,monospace;background:var(--ground);color:var(--ink);border:1.5px solid var(--rule);border-radius:3px;padding:.4rem .5rem;width:100%;min-width:0}
+  input[type=range]{width:100%;accent-color:var(--live)}
+  .chk{flex-direction:row;align-items:center;gap:.5rem}
+  .big{font:600 1.9rem/1.1 "IBM Plex Mono",ui-monospace,monospace;font-variant-numeric:tabular-nums}
+  .unit{font:500 .95rem "IBM Plex Sans",sans-serif;color:var(--soft)}
+  .stage{background:var(--panel);border:1.5px solid var(--rule);border-radius:3px;padding:1rem 1.1rem;min-width:0}
+  .stage.fault{border-color:var(--fault);background:var(--fault-soft)}
+  .split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:1rem;align-items:center}
+  @media (max-width:520px){.split{grid-template-columns:minmax(0,1fr)}}
+  .link{display:flex;align-items:center;gap:1rem;padding-inline:1.1rem;min-height:84px}
+  .link svg{flex:none;height:84px;width:46px}
+  .cell{border:1.5px solid var(--rule);border-radius:3px;padding:.5rem .7rem;background:var(--ground);min-width:0}
+  .cell small{display:block;color:var(--soft);font-size:.75rem;letter-spacing:.04em}
+  .cell b{display:block;font:600 1.2rem "IBM Plex Mono",ui-monospace,monospace;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+  .cells{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:.5rem}
+  .sie{border-color:var(--sie);background:var(--sie-wash)} .ab{border-color:var(--ab);background:var(--ab-wash)}
+  .bad{color:var(--fault)} .ok{color:var(--good)}
+  .divider{display:flex;align-items:center;gap:.8rem;margin:.9rem 0 .7rem;font:600 .8rem "Barlow Semi Condensed",sans-serif;letter-spacing:.14em;text-transform:uppercase;color:var(--soft)}
+  .divider::before,.divider::after{content:"";height:2px;background:var(--rule);flex:1}
+  .tabs{display:flex;gap:.5rem;margin-bottom:.7rem}
+  .down{display:flex;justify-content:center;height:26px;color:var(--soft)}
+  pre{font:500 .82rem/1.55 "IBM Plex Mono",ui-monospace,monospace;background:var(--ground);border:1.5px solid var(--rule);border-radius:3px;padding:.6rem .7rem;margin:0;overflow-x:auto;white-space:pre}
+  .method{margin-top:.9rem}
+  .method h4{margin:0 0 .4rem;font:600 1.05rem "Barlow Semi Condensed",sans-serif}
+  .method p{margin:.4rem 0 0;color:var(--soft);font-size:.85rem;max-width:72ch}
+  .bar{position:relative;height:34px;background:var(--ground);border:1.5px solid var(--rule);border-radius:3px;overflow:hidden;margin:.5rem 0 .3rem}
+  .bar .zone{position:absolute;top:0;bottom:0}
+  .bar .mark{position:absolute;top:-1px;bottom:-1px;width:3px;background:var(--ink);transform:translateX(-1.5px)}
+  .scale{display:flex;justify-content:space-between;font:500 .72rem "IBM Plex Mono",monospace;color:var(--soft)}
+  .note{color:var(--soft);font-size:.85rem;margin:.8rem 0 0;max-width:75ch}
+  .flag{display:inline-block;font:600 .72rem "Barlow Semi Condensed",sans-serif;letter-spacing:.1em;text-transform:uppercase;border:1.5px solid currentColor;border-radius:3px;padding:.05rem .45rem;margin-right:.35rem}
+  .chev{animation:flowx var(--fd,1s) linear infinite}
+  @keyframes flowx{from{transform:translateX(0)}to{transform:translateX(40px)}}
+  .dash{animation:dashy var(--cd,1s) linear infinite}
+  @keyframes dashy{from{stroke-dashoffset:14}to{stroke-dashoffset:0}}
+  @media (prefers-reduced-motion: reduce){.chev,.dash{animation:none}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <p class="eyebrow">EET 2410 &middot; Session 13 &middot; Aide A12d</p>
+  <h1>4-20 mA Flow Loop</h1>
+  <p class="lede">Move the flow, set the sensor's range, and follow the signal from the transmitter down the loop wire to the PLC's input terminals. Inside the PLC, watch the current become ADC counts and then flow again, three ways on each platform.</p>
+
+  <div class="layout">
+    <aside class="panel controls" aria-label="Controls">
+      <h3>The process</h3>
+      <label for="flow">Actual flow <span><b class="big" id="flowOut" style="font-size:1.4rem;color:var(--ink)">50.0</b> <span class="unit" id="u1">gpm</span></span>
+        <input type="range" id="flow" min="0" max="100" step="0.1" value="50"></label>
+      <h3 style="margin-top:.4rem">The transmitter</h3>
+      <div class="row2">
+        <label for="fmin">Flow at 4 mA<input type="number" id="fmin" value="0" step="any"></label>
+        <label for="fmax">Flow at 20 mA<input type="number" id="fmax" value="100" step="any"></label>
+      </div>
+      <label for="unit">Unit<select id="unit"><option>gpm</option><option>L/min</option><option>m3/h</option><option>scfm</option></select></label>
+      <label for="fault">Sensor condition
+        <select id="fault">
+          <option value="ok">Healthy</option>
+          <option value="open">Wire broken, 0 mA</option>
+          <option value="low">Transmitter fails low, 3.6 mA</option>
+          <option value="high">Transmitter fails high, 21 mA</option>
+        </select></label>
+      <h3 style="margin-top:.4rem">The program</h3>
+      <label class="chk" for="lim"><input type="checkbox" id="lim"> Limit the scaled result to the range</label>
+      <label class="chk" for="chk"><input type="checkbox" id="chk"> Range check on the counts</label>
+      <p class="note" id="rangeMsg" style="margin-top:0"></p>
+    </aside>
+
+    <main class="path">
+      <section class="stage" id="sT" aria-label="Flow transmitter">
+        <h3>In the field: flow transmitter</h3>
+        <div class="split">
+          <svg viewBox="0 0 280 90" role="img" aria-label="Pipe with flow arrows" style="width:100%;height:auto">
+            <defs><clipPath id="pipeclip"><rect x="14" y="26" width="252" height="38"/></clipPath></defs>
+            <rect x="8" y="20" width="264" height="50" rx="3" fill="var(--liquid-soft)" stroke="var(--ink)" stroke-width="2.5"/>
+            <g clip-path="url(#pipeclip)"><g id="chevs" class="chev" style="--fd:1s">
+              <path id="chevPath" d="" fill="none" stroke="var(--liquid)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+            </g></g>
+            <rect x="120" y="4" width="40" height="18" fill="var(--panel)" stroke="var(--ink)" stroke-width="2"/>
+            <line x1="140" y1="22" x2="140" y2="20" stroke="var(--ink)" stroke-width="2"/>
+          </svg>
+          <div>
+            <div class="cell"><small>Flow in the pipe</small><b id="tFlow">-</b></div>
+            <div style="height:.5rem"></div>
+            <div class="cell"><small>Output current: 4 mA + 16 mA x (flow - low) / span</small><b id="tMa">-</b></div>
+          </div>
+        </div>
+        <p class="note" id="tNote" style="margin-top:.6rem"></p>
+      </section>
+
+      <div class="link" aria-label="Loop wire">
+        <svg viewBox="0 0 46 84" role="img" aria-label="Loop wire carrying current">
+          <line id="wireA" class="dash" x1="23" y1="0" x2="23" y2="84" stroke="var(--live)" stroke-width="5" stroke-dasharray="7 7" style="--cd:1s"/>
+          <g id="brk" visibility="hidden"><rect x="8" y="30" width="30" height="24" fill="var(--ground)"/><path d="M12 28 L22 42 L12 56 M34 28 L24 42 L34 56" fill="none" stroke="var(--fault)" stroke-width="4" stroke-linecap="round"/></g>
+        </svg>
+        <div><div class="big" id="wireMa">-</div><span class="unit" id="wireNote">through the 24 V loop</span></div>
+      </div>
+
+      <section class="stage" id="sTerm" aria-label="PLC input terminals">
+        <h3>At the PLC: analog input terminals</h3>
+        <div class="split">
+          <svg viewBox="0 0 220 80" role="img" aria-label="Terminals AI plus and AI minus" style="width:100%;height:auto">
+            <rect x="60" y="6" width="150" height="68" rx="3" fill="var(--ground)" stroke="var(--ink)" stroke-width="2"/>
+            <circle cx="90" cy="26" r="9" fill="var(--panel)" stroke="var(--ink)" stroke-width="2.5"/>
+            <circle cx="90" cy="54" r="9" fill="var(--panel)" stroke="var(--ink)" stroke-width="2.5"/>
+            <text x="112" y="31" font-size="14" font-weight="600" fill="var(--ink)" font-family="IBM Plex Mono, monospace">AI+</text>
+            <text x="112" y="59" font-size="14" font-weight="600" fill="var(--ink)" font-family="IBM Plex Mono, monospace">AI-</text>
+            <path d="M4 26 L81 26" stroke="var(--live)" stroke-width="4" fill="none"/>
+            <path d="M81 54 L4 54" stroke="var(--live)" stroke-width="4" fill="none"/>
+            <path d="M44 20 L54 26 L44 32 Z" fill="var(--live)"/>
+          </svg>
+          <div>
+            <div class="cell"><small>Current at the terminals</small><b id="termMa">-</b></div>
+            <p class="note" style="margin-top:.5rem">The module measures this current. Everything after this point is arithmetic.</p>
+          </div>
+        </div>
+      </section>
+
+      <div class="divider">Inside the PLC</div>
+      <div class="tabs" role="tablist">
+        <button role="tab" id="tabS" aria-selected="true">Siemens S7-1200</button>
+        <button role="tab" id="tabA" aria-selected="false">Allen-Bradley CompactLogix</button>
+      </div>
+
+      <section class="stage" id="sAdc" aria-label="ADC counts">
+        <h3>The analog-to-digital converter</h3>
+        <div class="cells" id="adcCells"></div>
+        <div class="bar" id="bar" aria-hidden="true"></div>
+        <div class="scale" id="barScale"></div>
+        <p class="note" id="adcNote"></p>
+        <div id="abRaw" hidden>
+          <div class="row2" style="margin-top:.8rem">
+            <label for="rmin">Counts at 4 mA<input type="number" id="rmin" value="0"></label>
+            <label for="rmax">Counts at 20 mA<input type="number" id="rmax" value="16383"></label>
+          </div>
+        </div>
+      </section>
+      <div class="down" aria-hidden="true"><svg width="20" height="26" viewBox="0 0 20 26"><path d="M10 2 L10 20 M3 14 L10 22 L17 14" fill="none" stroke="currentColor" stroke-width="2.5"/></svg></div>
+
+      <section class="stage" id="sScale" aria-label="Scaling">
+        <h3>Scaling the counts to flow</h3>
+        <div id="methods"></div>
+      </section>
+      <div class="down" aria-hidden="true"><svg width="20" height="26" viewBox="0 0 20 26"><path d="M10 2 L10 20 M3 14 L10 22 L17 14" fill="none" stroke="currentColor" stroke-width="2.5"/></svg></div>
+
+      <section class="stage" id="sOut" aria-label="Result">
+        <h3>What the program uses</h3>
+        <div class="split">
+          <div><div class="big" id="plcFlow">-</div><span class="unit" id="plcStatus"></span></div>
+          <div class="cells" style="grid-template-columns:1fr 1fr">
+            <div class="cell"><small>Actual flow</small><b id="actFlow">-</b></div>
+            <div class="cell"><small>One count is</small><b id="res">-</b></div>
+          </div>
+        </div>
+        <p class="note" id="outNote"></p>
+      </section>
+    </main>
+  </div>
+</div>
+
+<script>
+(function(){
+  var $=function(i){return document.getElementById(i)};
+  var platform="S",lastGood=50;
+  function f(n,d){if(!isFinite(n))return String(n);return n.toLocaleString("en-US",{minimumFractionDigits:d,maximumFractionDigits:d})}
+  function clamp(v,a,b){return Math.min(b,Math.max(a,v))}
+  function sieCounts(mA){if(mA<1.185)return -32768;if(mA>22.81)return 32767;return Math.round((mA-4)/16*27648)}
+  function rawRange(){if(platform==="S")return [0,27648];var a=+$("rmin").value,b=+$("rmax").value;return [a,b]}
+  function counts(mA){
+    if(platform==="S")return sieCounts(mA);
+    var r=rawRange();return clamp(Math.round(r[0]+(mA-4)/16*(r[1]-r[0])),-32768,32767);
+  }
+  /* chevrons for the pipe */
+  (function(){var d="";for(var x=-40;x<=280;x+=40){d+="M"+(x+16)+" 33 L"+(x+30)+" 45 L"+(x+16)+" 57 "}$("chevPath").setAttribute("d",d)})();
+
+  function state(){
+    var fmin=+$("fmin").value,fmax=+$("fmax").value,u=$("unit").value;
+    var bad=!(isFinite(fmin)&&isFinite(fmax)&&fmax>fmin);
+    if(bad){$("rangeMsg").textContent="The flow at 20 mA must be greater than the flow at 4 mA. Showing the last valid range.";$("rangeMsg").className="note bad";fmin=state.fmin;fmax=state.fmax}
+    else{$("rangeMsg").textContent="";state.fmin=fmin;state.fmax=fmax}
+    var fl=$("flow");fl.min=fmin;fl.max=fmax;fl.step=Math.max((fmax-fmin)/1000,0.001);
+    var flow=clamp(+fl.value,fmin,fmax);
+    return {fmin:fmin,fmax:fmax,u:u,flow:flow,fault:$("fault").value,lim:$("lim").checked,chk:$("chk").checked};
+  }
+  state.fmin=0;state.fmax=100;
+
+  function render(){
+    var s=state(),span=s.fmax-s.fmin,frac=(s.flow-s.fmin)/span,dp=span>=50?1:(span>=5?2:3);
+    var mA=s.fault==="ok"?4+16*frac:(s.fault==="open"?0:(s.fault==="low"?3.6:21));
+    $("flowOut").textContent=f(s.flow,dp);$("u1").textContent=s.u;
+    /* transmitter and wire */
+    $("tFlow").textContent=f(s.flow,dp)+" "+s.u;
+    var tma=(s.fault==="low"||s.fault==="high")?mA:4+16*frac;
+    $("tMa").textContent=f(tma,2)+" mA"+((s.fault==="low"||s.fault==="high")?" (fault)":"");
+    $("sT").className="stage"+((s.fault==="low"||s.fault==="high")?" fault":"");
+    var fdur=frac<=0.001?0:(2.4-2.0*frac);
+    $("chevs").style.setProperty("--fd",(fdur||1)+"s");$("chevs").style.display=frac<=0.001?"none":"";
+    $("tNote").textContent=s.fault==="ok"?"The transmitter turns "+f(s.fmin,dp)+" to "+f(s.fmax,dp)+" "+s.u+" into 4 to 20 mA.":
+      (s.fault==="open"?"The flow is still "+f(s.flow,dp)+" "+s.u+" and the transmitter is still trying to send "+f(tma,2)+" mA. The wire is broken, so no current flows.":
+       s.fault==="low"?"The flow is still "+f(s.flow,dp)+" "+s.u+". The transmitter has detected an internal fault and drives its output to 3.6 mA on purpose. The value is set in the transmitter.":
+       "The flow is still "+f(s.flow,dp)+" "+s.u+". The transmitter has detected an internal fault and drives its output to 21 mA on purpose. The value is set in the transmitter.");
+    $("wireMa").textContent=f(mA,2)+" mA";
+    var wa=$("wireA");wa.style.setProperty("--cd",(mA<0.05?1:clamp(2.2-mA/12,0.5,2.2))+"s");wa.style.display=mA<0.05?"none":"";
+    $("brk").setAttribute("visibility",s.fault==="open"?"visible":"hidden");
+    $("wireNote").textContent=s.fault==="open"?"no current flows: the loop is open":"through the 24 V loop";
+    $("termMa").textContent=f(mA,2)+" mA";
+
+    /* ADC */
+    var rr=rawRange(),cnt=counts(mA),rspan=rr[1]-rr[0];
+    var good=rspan!==0;
+    var lo=rr[0]+(-0.2/16)*rspan,hi=rr[0]+(16.5/16)*rspan; /* 3.8 and 20.5 mA */
+    var faulted=cnt<lo||cnt>hi;
+    $("tabS").setAttribute("aria-selected",platform==="S");$("tabA").setAttribute("aria-selected",platform==="A");
+    $("abRaw").hidden=platform==="S";
+    $("adcCells").innerHTML=
+      '<div class="cell '+(platform==="S"?"sie":"ab")+'"><small>Counts (INT)</small><b>'+f(cnt,0)+'</b></div>'+
+      '<div class="cell"><small>4 mA is</small><b>'+f(rr[0],0)+'</b></div>'+
+      '<div class="cell"><small>20 mA is</small><b>'+f(rr[1],0)+'</b></div>';
+    /* bar: show from raw0 - 0.35 span to raw1 + 0.35 span */
+    var a=rr[0]-0.35*rspan,b=rr[1]+0.35*rspan,P=function(v){return clamp((v-a)/(b-a)*100,0,100)};
+    var bar='<div class="zone" style="left:0;width:'+P(lo)+'%;background:var(--fault-soft)"></div>'+
+      '<div class="zone" style="left:'+P(lo)+'%;width:'+(P(hi)-P(lo))+'%;background:var(--good-soft)"></div>'+
+      '<div class="zone" style="left:'+P(hi)+'%;right:0;background:var(--fault-soft)"></div>'+
+      '<div class="mark" style="left:'+P(cnt)+'%"></div>';
+    $("bar").innerHTML=bar;
+    $("barScale").innerHTML='<span>'+f(a,0)+'</span><span>'+f(lo,0)+' (3.8 mA)</span><span>'+f(hi,0)+' (20.5 mA)</span><span>'+f(b,0)+'</span>';
+    $("adcNote").textContent=platform==="S"?
+      "A Siemens analog input reports 0 to 27,648 for the nominal range, with room above it (to 32,511) and an underflow or overflow value beyond that. The exact value for a broken wire depends on the module and its diagnostics, so check its manual.":
+      "The counts at 4 and 20 mA depend on the module and its data format. The text's example is a 1769 card set to Scaled for PID, which gives 0 to 16,383. Enter your module's numbers above. Outside the range, whether the module saturates or flags the channel depends on the module.";
+
+    /* scaling */
+    var norm=(cnt-rr[0])/(rspan||1),lin=norm*span+s.fmin;
+    var limited=s.lim?clamp(lin,s.fmin,s.fmax):lin;
+    var minA=cnt<rr[0],maxA=cnt>rr[1];
+    var u=s.u,M="";
+    var showFaultAB=s.chk&&faulted,lastGoodAB=lastGood;
+    function fl(n){return f(n,dp)}
+    if(platform==="S"){
+      var nOut=s.lim?clamp(norm,0,1):norm;
+      M+='<div class="method"><h4>1. NORM_X, then SCALE_X</h4>'+
+        '<div class="cells"><div class="cell sie"><small>NORM_X MIN / MAX</small><b>'+f(rr[0],0)+' / '+f(rr[1],0)+'</b></div>'+
+        '<div class="cell sie"><small>NORM_X OUT</small><b>'+norm.toFixed(4)+'</b></div>'+
+        (s.lim?'<div class="cell sie"><small>LIMIT 0.0 to 1.0</small><b>'+nOut.toFixed(4)+'</b></div>':'')+
+        '<div class="cell sie"><small>SCALE_X MIN / MAX</small><b>'+fl(s.fmin)+' / '+fl(s.fmax)+'</b></div>'+
+        '<div class="cell sie"><small>SCALE_X OUT</small><b>'+fl(limited)+' '+u+'</b></div></div>'+
+        '<p>NORM_X turns the count into a fraction of the range. SCALE_X puts that fraction onto the flow range: OUT = fraction x (MAX - MIN) + MIN. '+(s.lim?'A LIMIT block between them holds the fraction to 0.0 to 1.0.':'With no LIMIT block, a count outside the range gives a fraction outside 0.0 to 1.0 and a flow outside the range. One third-party source says these two blocks do not limit their results, and I have not run them, so check the Siemens help and the bench.')+'</p></div>';
+      M+='<div class="method"><h4>2. SCL (Structured Control Language)</h4><pre>#flow := (INT_TO_REAL(#counts) - '+f(rr[0],1)+') / ('+f(rr[1],1)+' - '+f(rr[0],1)+')\n         * ('+fl(s.fmax)+' - '+fl(s.fmin)+') + '+fl(s.fmin)+';'+
+        (s.lim?'\n#flow := LIMIT(MN := '+fl(s.fmin)+', IN := #flow, MX := '+fl(s.fmax)+');':'')+'\n// counts = '+f(cnt,0)+'  ->  flow = '+fl(limited)+' '+u+'</pre>'+
+        '<p>The same line equation written as one statement. Convert the count to REAL first, so the division is not an integer division.</p></div>';
+      M+='<div class="method"><h4>3. CALCULATE or a chain of MUL, DIV and ADD boxes</h4><pre>OUT := (IN1 - '+f(rr[0],0)+') * ('+fl(s.fmax)+' - '+fl(s.fmin)+') / ('+f(rr[1],0)+' - '+f(rr[0],0)+') + '+fl(s.fmin)+'</pre>'+
+        '<p>The long way. Every intermediate number shows in the online monitor, which is useful the first time. Work in REAL.</p></div>';
+    } else {
+      M+='<div class="method"><h4>1. CPT (Compute)</h4><pre>Flow_PV = (Counts - '+f(rr[0],0)+') * ('+fl(s.fmax)+' - '+fl(s.fmin)+') / ('+f(rr[1],0)+' - '+f(rr[0],0)+') + '+fl(s.fmin)+'\n        = ('+f(cnt,0)+' - '+f(rr[0],0)+') * '+fl(span)+' / '+f(rspan,0)+' + '+fl(s.fmin)+'\n        = '+fl(lin)+' '+u+(s.lim?'\n  limited to '+fl(limited)+' '+u:'')+'</pre>'+
+        '<p>The whole line equation in one expression. Make the tags REAL so the divide keeps its fraction.</p></div>';
+      M+='<div class="method"><h4>2. The SCL instruction (Scale)</h4><pre>Flow_Scale.In        := Counts_Real;  // '+f(cnt,0)+'\nFlow_Scale.InRawMin  := '+f(rr[0],1)+';\nFlow_Scale.InRawMax  := '+f(rr[1],1)+';\nFlow_Scale.InEUMin   := '+fl(s.fmin)+';\nFlow_Scale.InEUMax   := '+fl(s.fmax)+';\nFlow_Scale.Limiting  := '+(s.lim?"1":"0")+';\nSCL(Flow_Scale);\nFlow_PV := Flow_Scale.Out;     // '+fl(limited)+' '+u+'</pre>'+
+        '<div class="cells" style="margin-top:.6rem"><div class="cell ab"><small>Out</small><b>'+fl(limited)+'</b></div>'+
+        '<div class="cell ab"><small>MinAlarm</small><b class="'+(minA?"bad":"ok")+'">'+(minA?"TRUE":"FALSE")+'</b></div>'+
+        '<div class="cell ab"><small>MaxAlarm</small><b class="'+(maxA?"bad":"ok")+'">'+(maxA?"TRUE":"FALSE")+'</b></div></div>'+
+        '<p>The SCL instruction takes the raw range and the engineering range as members of one SCALE tag and gives the result in Out. Per Rockwell, Limiting clamps Out to the engineering range, and MinAlarm and MaxAlarm turn true when the input is below InRawMin or above InRawMax. The input and range members are REAL, so a count is copied into a REAL tag first.</p></div>';
+      var stl='Flow_PV := (Counts_Real - '+f(rr[0],1)+') * ('+fl(s.fmax)+' - '+fl(s.fmin)+')\n          / ('+f(rr[1],1)+' - '+f(rr[0],1)+') + '+fl(s.fmin)+';';
+      if(s.lim){stl+='\nIF Flow_PV > '+fl(s.fmax)+' THEN Flow_PV := '+fl(s.fmax)+'; END_IF;\nIF Flow_PV < '+fl(s.fmin)+' THEN Flow_PV := '+fl(s.fmin)+'; END_IF;'}
+      if(s.chk){stl+='\n\nSensor_Fault := (Counts < '+f(lo,0)+') OR (Counts > '+f(hi,0)+');\nIF Sensor_Fault THEN\n    Flow_PV := Flow_Last;   // hold the last good value\nELSE\n    Flow_Last := Flow_PV;\nEND_IF;'}
+      stl+='\n// Counts_Real = '+f(cnt,0)+'  ->  Flow_PV = '+fl(showFaultAB?lastGoodAB:limited)+' '+u;
+      M+='<div class="method"><h4>3. Structured text</h4><pre>'+stl+'</pre>'+
+        '<p>The same equation written in a structured text routine, with no instruction to configure. Copy the count into a REAL tag first (here Counts_Real) so the division keeps its fraction. Limiting is two IF statements, and the range check is a comparison on the counts that holds the last good value, so the three pieces of this page are all visible in the code.</p></div>';
+    }
+    M=M.replace(/<pre>([\s\S]*?)<\/pre>/g,function(m,c){return '<pre>'+c.replace(/(\d),(?=\d{3}(?!\d))/g,'$1')+'</pre>'});
+    $("methods").innerHTML=M;
+
+    /* result */
+    var showFault=s.chk&&faulted;
+    if(!faulted)lastGood=limited;
+    $("sOut").className="stage"+(showFault||(faulted&&!s.chk)?" fault":"");
+    if(showFault){
+      $("plcFlow").innerHTML='<span class="bad">FAULT</span>';
+      $("plcStatus").textContent="holding last good value "+fl(lastGood)+" "+u;
+      $("outNote").textContent="The count is outside "+f(lo,0)+" to "+f(hi,0)+" (about 3.8 to 20.5 mA), so the program raises a sensor fault and does not trust the scaled value. "+(s.fault==="ok"?"":"The real flow is "+fl(s.flow)+" "+u+".");
+    } else {
+      $("plcFlow").innerHTML=fl(limited)+' <span class="unit">'+u+'</span>';
+      $("plcStatus").textContent=faulted?"no range check: a bad signal looks like a reading":"valid reading";
+      $("outNote").textContent=faulted?"The sensor is not telling the truth, and nothing in the program knows it. The real flow is "+fl(s.flow)+" "+u+", and the program is using "+fl(limited)+" "+u+". Turn on the range check on the counts to catch it.":
+        "The difference from the actual flow is the quantization of the converter, at most half a count.";
+    }
+    $("actFlow").textContent=fl(s.flow)+" "+u;
+    $("res").textContent=good?f(Math.abs(span/rspan),dp+3)+" "+u:"-";
+  }
+  ["flow","fmin","fmax","unit","fault","lim","chk","rmin","rmax"].forEach(function(i){$(i).addEventListener("input",render);$(i).addEventListener("change",render)});
+  $("tabS").addEventListener("click",function(){platform="S";render()});
+  $("tabA").addEventListener("click",function(){platform="A";render()});
+  render();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,966 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sourcing and Sinking Sandbox</title>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+  :root{
+    --ground:#EDEFEE; --panel:#FAFBFA; --ink:#14181D; --soft:#5A646B;
+    --rule:#C6CFD2; --rule-soft:#DFE5E6;
+    --live:#C87A00; --live-soft:#F6E6C8; --dead:#98A2A8;
+    --fault:#6E2F2A; --fault-soft:#F2E6E3;
+    --shadow:0 1px 0 rgba(20,24,29,.05), 0 8px 24px -18px rgba(20,24,29,.5);
+  }
+  @media (prefers-color-scheme: dark){
+    :root:not([data-theme="light"]){
+      --ground:#14181A; --panel:#1C2124; --ink:#E7ECEC; --soft:#98A3A8;
+      --rule:#394246; --rule-soft:#2A3134;
+      --live:#F0A63A; --live-soft:#3A2C12; --dead:#5C666B;
+      --fault:#E08C82; --fault-soft:#3A2320;
+      --shadow:0 1px 0 rgba(0,0,0,.3), 0 8px 24px -18px #000;
+    }
+  }
+  :root[data-theme="dark"]{
+    --ground:#14181A; --panel:#1C2124; --ink:#E7ECEC; --soft:#98A3A8;
+    --rule:#394246; --rule-soft:#2A3134;
+    --live:#F0A63A; --live-soft:#3A2C12; --dead:#5C666B;
+    --fault:#E08C82; --fault-soft:#3A2320;
+    --shadow:0 1px 0 rgba(0,0,0,.3), 0 8px 24px -18px #000;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--ground);color:var(--ink);
+       font-family:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+       font-size:16px;line-height:1.6;-webkit-font-smoothing:antialiased;
+       -webkit-text-size-adjust:100%;text-size-adjust:100%}
+  .wrap{max-width:1000px;margin:0 auto;padding:2.5rem 1.25rem 5rem}
+  .eyebrow{font-family:"Barlow Semi Condensed",sans-serif;font-weight:600;
+           text-transform:uppercase;letter-spacing:.14em;font-size:.8rem;color:var(--soft);margin:0 0 .4rem}
+  h1{font-family:"Barlow Semi Condensed",sans-serif;font-weight:700;font-size:2.9rem;
+     line-height:1.05;margin:0 0 .6rem;letter-spacing:-.01em;text-wrap:balance}
+  .lede{max-width:62ch;color:var(--soft);margin:0 0 2.5rem}
+  .station{background:var(--panel);border:1px solid var(--rule);border-radius:4px;
+           box-shadow:var(--shadow);margin:0 0 1.75rem;overflow:hidden}
+  .station > header{display:flex;align-items:baseline;gap:.9rem;padding:1rem 1.35rem;
+                    border-bottom:1px solid var(--rule-soft);flex-wrap:wrap}
+  .num{font-family:"IBM Plex Mono",monospace;font-size:.85rem;font-weight:600;color:var(--live);
+       letter-spacing:.06em}
+  .station h2{font-family:"Barlow Semi Condensed",sans-serif;font-weight:600;font-size:1.5rem;
+              margin:0;letter-spacing:.01em}
+  .station .sub{margin-left:auto;font-size:.85rem;color:var(--soft);text-align:right}
+  .body{padding:1.35rem}
+  .stage{width:100%;overflow-x:auto;background:var(--panel);border-radius:3px}
+  svg{display:block;margin:0 auto;max-width:100%;height:auto}
+  .ctlrow{display:flex;flex-wrap:wrap;gap:1.6rem;align-items:flex-start;margin:1.1rem 0 0;
+          padding-top:1.1rem;border-top:1px solid var(--rule-soft)}
+  .ctlgroup{display:flex;flex-direction:column;gap:.45rem}
+  .ctlgroup > span{font-family:"Barlow Semi Condensed",sans-serif;font-weight:600;font-size:.74rem;
+                   letter-spacing:.11em;text-transform:uppercase;color:var(--soft)}
+  .ctlgroup div{display:flex;flex-wrap:wrap;gap:.4rem}
+  button{font-family:"Barlow Semi Condensed",sans-serif;font-weight:600;font-size:.95rem;
+         letter-spacing:.05em;text-transform:uppercase;cursor:pointer;
+         background:var(--panel);color:var(--ink);border:1.5px solid var(--rule);
+         border-radius:3px;padding:.5rem 1rem;transition:background .12s,border-color .12s}
+  button:hover{border-color:var(--live)}
+  button:focus-visible{outline:2px solid var(--live);outline-offset:2px}
+  button[aria-pressed="true"]{background:var(--live-soft);border-color:var(--live);color:var(--ink)}
+  .spacer{margin-left:auto;align-self:flex-end}
+  .hint{font-size:.9rem;color:var(--soft);margin:.9rem 0 0;max-width:70ch}
+  .readout{display:flex;flex-wrap:wrap;gap:1.4rem;margin:1rem 0 0;
+           font-family:"IBM Plex Mono",monospace;font-size:.9rem;font-variant-numeric:tabular-nums}
+  .readout div{display:flex;flex-direction:column;gap:.15rem}
+  .readout span:first-child{font-size:.72rem;letter-spacing:.1em;text-transform:uppercase;
+                            color:var(--soft);font-family:"Barlow Semi Condensed",sans-serif;font-weight:600}
+  .val{font-weight:600}
+  .val.on{color:var(--live)}
+  .val.bad{color:var(--fault)}
+  .verdict{margin:1rem 0 0;padding:.85rem 1rem;border-left:3px solid var(--rule);
+           background:var(--ground);border-radius:0 3px 3px 0;font-size:.95rem;min-height:1.5rem}
+  .verdict.bad{border-left-color:var(--fault);color:var(--fault)}
+  .verdict.good{border-left-color:var(--live)}
+  footer{margin-top:2.5rem;padding-top:1.25rem;border-top:1px solid var(--rule);
+         font-size:.85rem;color:var(--soft);max-width:70ch}
+  footer p{margin:.5rem 0}
+  .wire{stroke:var(--dead);stroke-width:3.5;fill:none;transition:stroke .16s}
+  .wire.hot{stroke:var(--live)}
+  .wire.flow{stroke:var(--live);stroke-dasharray:10 8;animation:march .7s linear infinite}
+  @keyframes march{to{stroke-dashoffset:-18}}
+  .wire.flow.rev{animation-direction:reverse}
+  .rail{stroke:var(--ink);stroke-width:3.5;fill:none;opacity:.55}
+  .rail.hot{stroke:var(--live);opacity:1}
+  .part{stroke:var(--ink);fill:none;stroke-width:2}
+  .fill{fill:var(--panel);stroke:var(--ink);stroke-width:2}
+  .lbl{font-family:"Barlow Semi Condensed",sans-serif;font-size:14px;font-weight:600;fill:var(--ink)}
+  .tiny{font-family:"IBM Plex Mono",monospace;font-size:12px;fill:var(--soft)}
+  .anno{font-family:"IBM Plex Sans",sans-serif;font-size:13px;fill:var(--soft)}
+  .box{fill:var(--panel);stroke:var(--rule);stroke-width:1.5}
+  .led{fill:var(--panel);stroke:var(--ink);stroke-width:2;transition:fill .16s}
+  .led.on{fill:var(--live)}
+  .led.bad{fill:var(--fault)}
+  table.matrix{border-collapse:collapse;width:100%;font-size:.88rem;margin:.2rem 0 0}
+  table.matrix th{font-family:"Barlow Semi Condensed",sans-serif;font-size:.75rem;letter-spacing:.09em;
+                  text-transform:uppercase;color:var(--soft);text-align:left;font-weight:600;
+                  border-bottom:1.5px solid var(--rule);padding:.45rem .6rem;vertical-align:bottom}
+  table.matrix td{padding:.5rem .6rem;border-bottom:1px solid var(--rule-soft);vertical-align:top}
+  table.matrix tr.now td{background:var(--live-soft)}
+  table.matrix tr.fail td:first-child{color:var(--fault);font-weight:600}
+  table.matrix td.mono{font-family:"IBM Plex Mono",monospace;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .tl{width:100%;overflow-x:auto}
+  .off{display:none !important}
+  @media (prefers-reduced-motion:reduce){ *{animation:none !important;transition:none !important} }
+  .pbact{transition:transform .12s ease-out;transform-box:view-box}
+  .pbcap{fill:#3E8E41;stroke:var(--ink);stroke-width:2}
+  .lamp{fill:var(--panel);stroke:var(--ink);stroke-width:2;transition:fill .16s}
+  .lamp.on{fill:var(--live)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <p class="eyebrow">EET 2410 &middot; Mechatronics I</p>
+  <h1>Sourcing and Sinking Sandbox</h1>
+  <p class="lede">Every circuit needs one thing that supplies current and one thing that returns it.
+    The field device does one of those jobs and the input point does the other, so opposites pair.
+    Wire two suppliers together and nothing happens, quietly. Build all four combinations here and
+    watch which ones move current, then share one common between four inputs, and turn the question
+    around for outputs.</p>
+
+  <!-- ============ 01 ============ -->
+  <section class="station">
+    <header>
+      <span class="num">01</span>
+      <h2>Wire it and see</h2>
+      <span class="sub">24 VDC discrete input</span>
+    </header>
+    <div class="body">
+      <div class="stage">
+        <svg id="sv1" viewBox="0 0 900 450" role="img" aria-label="A 24 volt supply rail and a 0 volt rail with a field device between them, its signal wire running to a PLC input terminal whose group common ties to one rail or the other">
+          <!-- rails -->
+          <line id="rail-p" x1="40" y1="44" x2="890" y2="44" class="rail"/>
+          <text x="44" y="32" class="lbl">+24 VDC</text>
+          <line id="rail-n" x1="40" y1="400" x2="890" y2="400" class="rail"/>
+          <text x="44" y="422" class="lbl">0 VDC</text>
+
+          <!-- ===== three-wire sensor ===== -->
+          <g id="g-sensor">
+            <text x="290" y="128" text-anchor="middle" class="lbl">3-WIRE SENSOR</text>
+            <text id="t-sensortype" x="290" y="282" text-anchor="middle" class="tiny">PNP, sourcing</text>
+
+            <line id="w-brown" x1="200" y1="140" x2="200" y2="44" class="wire"/>
+            <line id="w-blue"  x1="200" y1="260" x2="200" y2="400" class="wire"/>
+            <text x="212" y="86" class="tiny">brown</text>
+            <text x="212" y="372" class="tiny">blue</text>
+
+            <rect x="140" y="140" width="220" height="120" rx="4" class="box"/>
+
+            <!-- the two internal contact bars, one to each supply pin -->
+            <line id="w-int-up"  x1="200" y1="140" x2="200" y2="175" class="wire"/>
+            <line id="w-int-up2" x1="200" y1="175" x2="250" y2="175" class="wire"/>
+            <line id="w-int-dn"  x1="200" y1="260" x2="200" y2="225" class="wire"/>
+            <line id="w-int-dn2" x1="200" y1="225" x2="250" y2="225" class="wire"/>
+            <circle cx="250" cy="175" r="4" class="fill"/>
+            <circle cx="250" cy="225" r="4" class="fill"/>
+
+            <!-- output stage: the blade swings to whichever rail this sensor drives -->
+            <circle cx="310" cy="200" r="4" class="fill"/>
+            <line id="sw-blade" x1="310" y1="200" x2="256" y2="200" class="part" stroke-linecap="round"/>
+
+            <circle id="led-sensor" cx="164" cy="196" r="9" class="led"/>
+            <text x="164" y="220" text-anchor="middle" class="tiny">LED</text>
+          </g>
+
+          <!-- ===== dry contact: NO pushbutton ===== -->
+          <g id="g-contact" class="off">
+            <line id="w-dc-feed" x1="200" y1="200" x2="200" y2="44" class="wire"/>
+            <line id="w-dc-l" x1="200" y1="200" x2="226" y2="200" class="wire"/>
+            <line id="w-dc-r" x1="294" y1="200" x2="310" y2="200" class="wire"/>
+            <circle cx="200" cy="200" r="4.5" class="fill"/>
+            <circle cx="232" cy="200" r="6" class="fill"/>
+            <circle cx="288" cy="200" r="6" class="fill"/>
+            <g id="dc-act" class="pbact">
+              <line x1="220" y1="180" x2="300" y2="180" class="part" stroke-width="3.5" stroke-linecap="round"/>
+              <line x1="260" y1="180" x2="260" y2="150" class="part"/>
+              <path d="M240,150 h40 a4,4 0 0 0 0,0 v-6 a20,10 0 0 0 -40,0 z" class="pbcap"/>
+            </g>
+            <text x="260" y="112" text-anchor="middle" class="lbl">PUSHBUTTON, NO</text>
+            <text x="260" y="232" text-anchor="middle" class="tiny">no polarity</text>
+          </g>
+
+          <!-- signal wire -->
+          <line id="w-signal" x1="310" y1="200" x2="560" y2="200" class="wire"/>
+          <text x="436" y="188" text-anchor="middle" class="tiny">black, signal</text>
+          <text id="t-meter" x="436" y="234" text-anchor="middle" class="anno">&nbsp;</text>
+
+          <!-- ===== PLC input module ===== -->
+          <rect x="560" y="110" width="290" height="240" rx="4" class="box"/>
+          <text x="705" y="136" text-anchor="middle" class="lbl">PLC INPUT POINT</text>
+
+          <circle cx="560" cy="200" r="6" class="fill"/>
+          <text x="574" y="182" class="lbl">I0.0</text>
+
+          <line id="w-in1" x1="566" y1="200" x2="646" y2="200" class="wire"/>
+          <rect x="646" y="172" width="96" height="56" rx="3" class="box"/>
+          <text x="694" y="196" text-anchor="middle" class="tiny">OPTO</text>
+          <text x="694" y="212" text-anchor="middle" class="tiny">ISOLATOR</text>
+          <line id="w-in2" x1="742" y1="200" x2="800" y2="200" class="wire"/>
+          <line id="w-in3" x1="800" y1="200" x2="800" y2="300" class="wire"/>
+          <line id="w-in4" x1="800" y1="300" x2="844" y2="300" class="wire"/>
+          <circle cx="850" cy="300" r="6" class="fill"/>
+          <text id="t-commonlbl" x="838" y="336" text-anchor="end" class="lbl">1M</text>
+
+          <!-- common routed to whichever rail -->
+          <line id="w-com" x1="856" y1="300" x2="878" y2="300" class="wire"/>
+          <line id="w-com2" x1="878" y1="300" x2="878" y2="400" class="wire"/>
+
+          <circle id="led-input" cx="600" cy="300" r="11" class="led"/>
+          <text x="620" y="296" class="lbl">INPUT</text>
+          <text x="620" y="312" class="tiny">status</text>
+
+          <!-- flow arrow overlay -->
+          <text id="t-flow" x="705" y="376" text-anchor="middle" class="anno">&nbsp;</text>
+        </svg>
+      </div>
+
+      <div class="ctlrow">
+        <div class="ctlgroup">
+          <span>Field device</span>
+          <div>
+            <button id="d-pnp" aria-pressed="true">PNP &middot; sourcing</button>
+            <button id="d-npn" aria-pressed="false">NPN &middot; sinking</button>
+            <button id="d-dry" aria-pressed="false">Dry contact</button>
+          </div>
+        </div>
+        <div class="ctlgroup">
+          <span>Input point, set by where the common goes</span>
+          <div>
+            <button id="i-sink" aria-pressed="true">Common to 0 V &middot; sinking input</button>
+            <button id="i-src" aria-pressed="false">Common to +24 V &middot; sourcing input</button>
+          </div>
+        </div>
+        <div class="ctlgroup">
+          <span>Meter black lead on</span>
+          <div>
+            <button id="m-0v" aria-pressed="true">0 V rail</button>
+            <button id="m-com" aria-pressed="false">The common, 1M</button>
+          </div>
+        </div>
+        <div class="ctlgroup spacer">
+          <span id="t-toglbl">Target</span>
+          <div><button id="t-tog" aria-pressed="false">Target present</button></div>
+        </div>
+      </div>
+
+      <div class="readout">
+        <div><span>Sensor's own LED</span><span class="val" id="ro-sled">off</span></div>
+        <div><span id="ro-voltlbl">Meter, I0.0 to 0 V</span><span class="val" id="ro-volt">0 V</span></div>
+        <div><span>PLC input status</span><span class="val" id="ro-in">off</span></div>
+      </div>
+      <p class="verdict" id="v1">PNP into a sinking input. Move the target and follow the current.</p>
+      <p class="hint">Try the two combinations that fail, then trigger the target a few times while you
+        watch the meter reading. It never moves. That is the whole diagnostic, and it is the fastest
+        way to tell a miswired sensor from a dead one, because the sensor's own LED keeps working the
+        entire time. Then move the meter's black lead to the common: across the input itself you read
+        24 V whenever the input is on (minus 24 on a sourcing input, which only tells you which way the
+        group is wired) and 0 V whenever it is off.</p>
+    </div>
+  </section>
+
+  <!-- ============ 02 ============ -->
+  <section class="station">
+    <header>
+      <span class="num">02</span>
+      <h2>What it looks like at the bench</h2>
+      <span class="sub">The row you built above is highlighted</span>
+    </header>
+    <div class="body">
+      <div class="tl">
+        <table class="matrix">
+          <thead>
+            <tr>
+              <th>Device and input</th>
+              <th>Sensor LED<br>with target</th>
+              <th>Meter at I0.0<br>no target</th>
+              <th>Meter at I0.0<br>target present</th>
+              <th>I0.0 to 1M<br>target present</th>
+              <th>PLC input</th>
+            </tr>
+          </thead>
+          <tbody id="mtx"></tbody>
+        </table>
+      </div>
+      <p class="hint">Two of these four work and two do nothing, and the two that do nothing look
+        identical to a dead input from across the bench. Notice the working sourcing-input row: the
+        PLC input is on when the terminal reads <em>zero</em> volts. Somebody measuring 0 V and
+        concluding "no signal" has just talked themselves out of a circuit that was working. The
+        I0.0 to 1M column is the cure: measure from the terminal to its own common and a working input
+        reads 24 V either way. The sign only tells you which way the group is wired.</p>
+    </div>
+  </section>
+
+  <!-- ============ 03 ============ -->
+  <section class="station">
+    <header>
+      <span class="num">03</span>
+      <h2>Our two controllers</h2>
+      <span class="sub">Press one to set the bench above</span>
+    </header>
+    <div class="body">
+      <div class="ctlrow" style="border-top:none;padding-top:0;margin-top:0">
+        <div class="ctlgroup">
+          <span>Preset</span>
+          <div>
+            <button id="p-ab">CompactLogix L16ER</button>
+            <button id="p-s1">S7-1200, 1M to M</button>
+            <button id="p-s2">S7-1200, 1M to L+</button>
+          </div>
+        </div>
+      </div>
+      <p class="verdict" id="v3">Rockwell describes the 1769-L16ER-BB1B embedded I/O as 16 sinking inputs
+        and 16 sourcing outputs, and on that controller it is fixed. The S7-1200's inputs are selectable,
+        and which one you get depends entirely on where you land the 1M wire.</p>
+      <p class="hint">Confirm this against the wiring diagram for your own controller before you land a
+        wire, every time, on every job. Vendors have not been consistent about whether the word
+        describes what the module does or what it expects, so the diagram with the arrows on it is the
+        authority and the adjective on the data sheet is not.</p>
+    </div>
+  </section>
+
+  <!-- ============ 04 ============ -->
+  <section class="station">
+    <header>
+      <span class="num">04</span>
+      <h2>Four inputs, one common</h2>
+      <span class="sub">The common belongs to the whole group</span>
+    </header>
+    <div class="body">
+      <div class="stage">
+        <svg id="sv4" viewBox="0 0 900 420" role="img" aria-label="Four three-wire sensors wired to four inputs that share one common terminal, 1M, which goes to one rail or the other">
+          <line id="g4-railp" x1="40" y1="40" x2="890" y2="40" class="rail"/>
+          <text x="44" y="28" class="lbl">+24 VDC</text>
+          <line id="g4-railn" x1="40" y1="392" x2="890" y2="392" class="rail"/>
+          <text x="44" y="414" class="lbl">0 VDC</text>
+
+          <rect x="520" y="86" width="310" height="262" rx="4" class="box"/>
+          <text x="660" y="108" text-anchor="middle" class="lbl">INPUT GROUP, ONE COMMON</text>
+          <g id="g4-rows"></g>
+          <line x1="760" y1="140" x2="760" y2="314" class="wire" id="g4-bus"/>
+          <circle cx="760" cy="322" r="6" class="fill"/>
+          <text x="748" y="340" text-anchor="end" class="lbl" id="g4-comlbl">1M to 0 V</text>
+          <line id="g4-com-n" x1="760" y1="328" x2="760" y2="392" class="wire"/>
+          <path id="g4-com-p" d="M760,328 V362 H870 V40" class="wire off"/>
+
+          <g id="g4-flow"></g>
+          <text x="300" y="372" text-anchor="middle" class="tiny">each sensor also has brown to +24 V and blue to 0 V, not drawn</text>
+        </svg>
+      </div>
+      <div class="ctlrow">
+        <div class="ctlgroup">
+          <span>Sensor on each input, press to swap</span>
+          <div>
+            <button id="g4-d0">I0.0 &middot; PNP</button>
+            <button id="g4-d1">I0.1 &middot; PNP</button>
+            <button id="g4-d2">I0.2 &middot; PNP</button>
+            <button id="g4-d3">I0.3 &middot; PNP</button>
+          </div>
+        </div>
+        <div class="ctlgroup">
+          <span>The one common</span>
+          <div>
+            <button id="g4-sink" aria-pressed="true">1M to 0 V</button>
+            <button id="g4-src" aria-pressed="false">1M to +24 V</button>
+          </div>
+        </div>
+        <div class="ctlgroup spacer">
+          <span>Targets</span>
+          <div><button id="g4-tog" aria-pressed="false">All targets absent</button></div>
+        </div>
+      </div>
+      <div class="readout" id="g4-ro"></div>
+      <p class="verdict" id="g4-v"></p>
+      <p class="hint">Make one sensor NPN and leave the others PNP, put targets in front of all four, then
+        move 1M back and forth. Some input on the group is always dead, and which one depends on where
+        the common goes. The common is one wire for the whole group, so the group has one personality.
+        This is a real field mistake: the replacement sensor from the crib is the other type, and the
+        input it lands on never comes on while its neighbours work fine.</p>
+    </div>
+  </section>
+
+  <!-- ============ 05 ============ -->
+  <section class="station">
+    <header>
+      <span class="num">05</span>
+      <h2>Outputs: the same question, turned around</h2>
+      <span class="sub">24 VDC transistor output</span>
+    </header>
+    <div class="body">
+      <div class="stage">
+        <svg id="sv5" viewBox="0 0 900 400" role="img" aria-label="A PLC transistor output, drawn as a switch to the output supply or to M, driving a lamp or a relay coil whose other side goes to one rail or the other">
+          <line id="o-railp" x1="40" y1="40" x2="890" y2="40" class="rail"/>
+          <text x="44" y="28" class="lbl">+24 VDC</text>
+          <line id="o-railn" x1="40" y1="370" x2="890" y2="370" class="rail"/>
+          <text x="44" y="392" class="lbl">0 VDC</text>
+
+          <rect x="70" y="100" width="300" height="210" rx="4" class="box"/>
+          <text x="275" y="126" text-anchor="middle" class="lbl">PLC OUTPUT POINT</text>
+          <text x="272" y="288" text-anchor="middle" class="tiny" id="o-type">sourcing</text>
+
+          <!-- output supply and M -->
+          <line id="o-lp" x1="160" y1="40" x2="160" y2="100" class="wire"/>
+          <circle cx="160" cy="100" r="6" class="fill"/><text x="148" y="94" text-anchor="end" class="lbl">L+</text>
+          <line id="o-mm" x1="160" y1="310" x2="160" y2="370" class="wire"/>
+          <circle cx="160" cy="310" r="6" class="fill"/><text x="148" y="330" text-anchor="end" class="lbl">M</text>
+
+          <path id="o-i1" d="M160,106 V160 H230" class="wire"/>
+          <path id="o-i2" d="M160,304 V250 H230" class="wire"/>
+          <circle cx="236" cy="160" r="4" class="fill"/><circle cx="236" cy="250" r="4" class="fill"/>
+          <circle cx="300" cy="205" r="4" class="fill"/>
+          <line id="o-blade" x1="300" y1="205" x2="244" y2="205" class="part" stroke-linecap="round"/>
+          <line id="o-iq" x1="300" y1="205" x2="364" y2="205" class="wire"/>
+          <circle cx="370" cy="205" r="6" class="fill"/><text x="382" y="190" class="lbl">Q0.0</text>
+
+          <line id="o-q" x1="376" y1="205" x2="578" y2="205" class="wire"/>
+          <text x="468" y="236" text-anchor="middle" class="anno" id="o-meter">&nbsp;</text>
+
+          <!-- load: lamp or relay coil -->
+          <g id="o-lamp">
+            <circle id="o-lampc" cx="600" cy="205" r="22" class="lamp"/>
+            <path d="M585,190 l30,30 M615,190 l-30,30" stroke="var(--ink)" stroke-width="1.5"/>
+            <text x="600" y="168" text-anchor="middle" class="lbl">LAMP</text>
+          </g>
+          <g id="o-coil" class="off">
+            <circle id="o-coilc" cx="600" cy="205" r="22" class="fill"/>
+            <text x="600" y="210" text-anchor="middle" class="lbl">CR</text>
+            <text x="600" y="168" text-anchor="middle" class="lbl">RELAY COIL</text>
+            <path d="M570,205 V245 M630,205 V245" class="part" stroke-width="1.6"/>
+            <g id="o-diode" class="pbact" style="transform-origin:600px 245px">
+              <path d="M570,245 H592 M608,245 H630" class="part" stroke-width="1.6"/>
+              <path id="o-dtri" d="M608,237 V253 L592,245 Z" fill="var(--ink)" stroke="var(--ink)" stroke-width="1"/>
+              <line x1="592" y1="236" x2="592" y2="254" class="part" stroke-width="2"/>
+            </g>
+            <text x="562" y="196" text-anchor="end" class="tiny" id="o-tl">14</text>
+            <text x="638" y="196" class="tiny" id="o-tr">13</text>
+          </g>
+
+          <line id="o-r" x1="622" y1="205" x2="760" y2="205" class="wire"/>
+          <line id="o-rn" x1="760" y1="205" x2="760" y2="370" class="wire"/>
+          <line id="o-rp" x1="760" y1="205" x2="760" y2="40" class="wire off"/>
+          <text x="750" y="230" text-anchor="end" class="tiny" id="o-retlbl">return to 0 V</text>
+
+          <g id="o-flow"></g>
+        </svg>
+      </div>
+      <div class="ctlrow">
+        <div class="ctlgroup">
+          <span>Output type</span>
+          <div>
+            <button id="o-src" aria-pressed="true">Sourcing &middot; PNP</button>
+            <button id="o-snk" aria-pressed="false">Sinking &middot; NPN</button>
+          </div>
+        </div>
+        <div class="ctlgroup">
+          <span>Other side of the load goes to</span>
+          <div>
+            <button id="o-to0" aria-pressed="true">0 V</button>
+            <button id="o-to24" aria-pressed="false">+24 V</button>
+          </div>
+        </div>
+        <div class="ctlgroup">
+          <span>Load</span>
+          <div>
+            <button id="o-ldl" aria-pressed="true">Lamp</button>
+            <button id="o-ldc" aria-pressed="false">Relay coil</button>
+          </div>
+        </div>
+        <div class="ctlgroup spacer">
+          <span>Program</span>
+          <div><button id="o-bit" aria-pressed="false">Turn Q0.0 on</button></div>
+        </div>
+      </div>
+      <div class="ctlrow" style="border-top:none;padding-top:0">
+        <div class="ctlgroup">
+          <span>Our two controllers</span>
+          <div>
+            <button id="o-pab">CompactLogix L16ER</button>
+            <button id="o-ps7">S7-1200, 1214C DC/DC/DC</button>
+          </div>
+        </div>
+      </div>
+      <div class="readout">
+        <div><span>Output bit</span><span class="val" id="o-v1">0</span></div>
+        <div><span>Meter, Q0.0 to 0 V</span><span class="val" id="o-v2">0 V</span></div>
+        <div><span>Across the load</span><span class="val" id="o-v3">0 V</span></div>
+        <div><span>Load</span><span class="val" id="o-v4">off</span></div>
+      </div>
+      <p class="verdict" id="o-v"></p>
+      <p class="hint">An output answers the same question as an input, from the other end: the PLC terminal
+        either supplies the current or returns it, so the load's other side has to go to the opposite rail.
+        Pair them wrong and the program turns the bit on, the output's own LED lights, and the load does
+        nothing. Try the relay coil too, and turn it off: the coil's stored energy has to go somewhere,
+        and session 2's diode is where it goes.</p>
+    </div>
+  </section>
+
+  <footer>
+    <p>Built for EET 2410 Mechatronics I at the University of Toledo. The sensor is drawn as a
+      three-wire DC device with the usual colours: brown to +24, blue to 0 V, black carrying the signal.
+      Two-wire and NAMUR devices behave differently and are not covered here.</p>
+    <p>The meter readings are what you would see with a normal DMM referenced to 0 V. Real modules have
+      an input impedance that pulls an unconnected terminal toward the common, which is why the failing
+      combinations sit at a steady reading rather than floating.</p>
+  </footer>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  var $ = function(id){ return document.getElementById(id); };
+
+  var st = { dev:"pnp", inp:"sink", target:false, meter:"0v" };
+
+  /* ---- the model ---------------------------------------------------------
+     A discrete input needs a potential difference across the opto. The field
+     device holds the signal wire at one rail; the module holds its common at
+     one rail. Same rail on both ends means no current, whatever the sensor is
+     doing. ---------------------------------------------------------------- */
+  function model(dev, inp, target){
+    var comRail = (inp === "sink") ? 0 : 24;      // where the module common sits
+    var sigRail;                                   // where the signal wire is driven
+
+    if(dev === "dry"){
+      // A plain switch is wired from the rail opposite the common, so it always pairs.
+      sigRail = target ? (24 - comRail) : comRail;
+    } else if(dev === "pnp"){
+      sigRail = target ? 24 : 0;   // drives high when made; otherwise pulled toward 0 by the module
+    } else {
+      sigRail = target ? 0 : 24;   // NPN drives low when made; otherwise pulled up
+    }
+
+    // With no target, an undriven terminal is pulled to the module's own common.
+    if(dev !== "dry" && !target){ sigRail = comRail; }
+
+    var on = (sigRail !== comRail);
+    return { comRail:comRail, sigRail:sigRail, on:on,
+             sensorLed: target,
+             volts: sigRail };
+  }
+
+  var LABEL = { pnp:"PNP, sourcing", npn:"NPN, sinking", dry:"Dry contact" };
+
+  function verdict(dev, inp, m){
+    if(dev === "dry"){
+      return ["A pushbutton has no polarity, so it works with either input configuration as long as " +
+              "you take it from the rail opposite the common. This is exactly why Lab 2.1 never made " +
+              "you think about any of this, and why the first proximity sensor you wire will.", "good"];
+    }
+    var deviceSupplies = (dev === "pnp");
+    var inputReturns   = (inp === "sink");
+    if(deviceSupplies === inputReturns){
+      return [LABEL[dev] + " into a " + (inp === "sink" ? "sinking" : "sourcing") + " input. " +
+              "Opposites, so the circuit closes: one end supplies the current and the other returns it. " +
+              (inp === "sink"
+                ? "Current runs from +24 through the sensor, down the signal wire, through the opto and out the common to 0 V."
+                : "Current runs from +24 into the common, through the opto, out the terminal, down the signal wire and through the sensor to 0 V."),
+              "good"];
+    }
+    var rail = (inp === "sink") ? "0 V" : "+24 V";
+    return [LABEL[dev] + " into a " + (inp === "sink" ? "sinking" : "sourcing") + " input. Both ends " +
+            "are trying to do the same job, so the signal wire and the module common both sit at " +
+            rail + ". No difference in potential means no current through the opto, and the input " +
+            "never comes on. The sensor is fine and its own LED still works, which is precisely why " +
+            "this costs people an hour.", "bad"];
+  }
+
+  function paint(){
+    var m = model(st.dev, st.inp, st.target);
+
+    /* device visibility */
+    $("g-sensor").classList.toggle("off", st.dev === "dry");
+    $("g-contact").classList.toggle("off", st.dev !== "dry");
+    $("t-sensortype").textContent = LABEL[st.dev];
+
+    /* sensor internal switch blade points at the rail it drives */
+    if(st.dev !== "dry"){
+      var up = (st.dev === "pnp");
+      $("sw-blade").setAttribute("x2", st.target ? 252 : 256);
+      $("sw-blade").setAttribute("y2", st.target ? (up ? 175 : 225) : 200);
+    } else {
+      $("dc-act").style.transform = st.target ? "translateY(14px)" : "none";
+      /* the dry contact feeds from the rail opposite the common */
+      $("w-dc-feed").setAttribute("y2", st.inp === "sink" ? 44 : 400);
+    }
+
+    /* common routed to its rail */
+    $("w-com2").setAttribute("y2", st.inp === "sink" ? 400 : 44);
+    $("t-commonlbl").textContent = st.inp === "sink" ? "1M to 0 V" : "1M to +24 V";
+
+    /* clear every wire, then light the ones carrying current */
+    var wires = ["w-brown","w-blue","w-signal","w-in1","w-in2","w-in3","w-in4","w-com","w-com2",
+                 "w-int-up","w-int-up2","w-int-dn","w-int-dn2","w-dc-feed","w-dc-l","w-dc-r"];
+    wires.forEach(function(id){
+      var el = $(id); if(el){ el.classList.remove("hot","flow","rev"); }
+    });
+    $("rail-p").classList.remove("hot");
+    $("rail-n").classList.remove("hot");
+
+    if(m.on){
+      var live = ["w-signal","w-in1","w-in2","w-in3","w-in4","w-com","w-com2"];
+      if(st.dev === "dry"){
+        live.push("w-dc-feed","w-dc-l","w-dc-r");
+      } else {
+        live.push(st.dev === "pnp" ? "w-brown" : "w-blue");
+        live.push(st.dev === "pnp" ? "w-int-up" : "w-int-dn");
+        live.push(st.dev === "pnp" ? "w-int-up2" : "w-int-dn2");
+      }
+      live.forEach(function(id){ var el=$(id); if(el){ el.classList.add("hot","flow"); } });
+      /* dashes follow conventional current: each line is drawn one way, so reverse the ones
+         the current runs against */
+      var src = (st.inp === "src"), rev = [];
+      if(src){ rev = ["w-signal","w-in1","w-in2","w-in3","w-in4","w-com","w-com2"]; }
+      if(st.dev === "pnp"){ rev.push("w-brown"); }
+      if(st.dev === "npn"){ rev.push("w-int-dn","w-int-dn2"); }
+      if(st.dev === "dry"){ if(src){ rev.push("w-dc-l","w-dc-r"); } else { rev.push("w-dc-feed"); } }
+      rev.forEach(function(id){ var el=$(id); if(el){ el.classList.add("rev"); } });
+      $("rail-p").classList.add("hot");
+      $("rail-n").classList.add("hot");
+      $("t-flow").textContent = st.inp === "sink"
+        ? "current in at I0.0, out at the common"
+        : "current in at the common, out at I0.0";
+    } else {
+      $("t-flow").textContent = "no current";
+    }
+
+    /* indicators */
+    var sled = $("led-sensor");
+    if(sled){ sled.classList.toggle("on", m.sensorLed && st.dev !== "dry"); }
+    $("led-input").classList.toggle("on", m.on);
+
+    var across = m.volts - m.comRail;
+    var reading = (st.meter === "com") ? across : m.volts;
+    var rtxt = (reading < 0 ? "\u2212" + (-reading) : reading) + " V";
+    $("t-meter").textContent = (st.meter === "com" ? "meter I0.0 to 1M reads " : "meter I0.0 to 0 V reads ") + rtxt;
+
+    $("ro-sled").textContent = (st.dev === "dry") ? "n/a" : (m.sensorLed ? "on" : "off");
+    $("ro-sled").className = "val" + ((m.sensorLed && st.dev !== "dry") ? " on" : "");
+    $("ro-volt").textContent = rtxt;
+    $("ro-voltlbl").textContent = (st.meter === "com") ? "Meter, I0.0 to 1M" : "Meter, I0.0 to 0 V";
+    $("ro-in").textContent = m.on ? "ON" : "off";
+    $("ro-in").className = "val" + (m.on ? " on" : "");
+
+    var v = verdict(st.dev, st.inp, m);
+    $("v1").textContent = v[0];
+    $("v1").className = "verdict " + v[1];
+
+    /* buttons */
+    $("d-pnp").setAttribute("aria-pressed", st.dev === "pnp");
+    $("d-npn").setAttribute("aria-pressed", st.dev === "npn");
+    $("d-dry").setAttribute("aria-pressed", st.dev === "dry");
+    $("i-sink").setAttribute("aria-pressed", st.inp === "sink");
+    $("i-src").setAttribute("aria-pressed", st.inp === "src");
+    $("m-0v").setAttribute("aria-pressed", st.meter === "0v");
+    $("m-com").setAttribute("aria-pressed", st.meter === "com");
+    $("t-tog").setAttribute("aria-pressed", st.target);
+    $("t-toglbl").textContent = (st.dev === "dry") ? "Pushbutton" : "Target";
+    $("t-tog").textContent = (st.dev === "dry")
+      ? (st.target ? "Button pressed" : "Button released")
+      : (st.target ? "Target present" : "Target absent");
+
+    matrix();
+  }
+
+  /* ---- station 2 --------------------------------------------------------- */
+  var ROWS = [
+    ["pnp","sink"], ["npn","src"], ["pnp","src"], ["npn","sink"]
+  ];
+  function matrix(){
+    $("mtx").innerHTML = ROWS.map(function(r){
+      var dev = r[0], inp = r[1];
+      var off = model(dev, inp, false), on = model(dev, inp, true);
+      var works = on.on;
+      var cls = [];
+      if(dev === st.dev && inp === st.inp){ cls.push("now"); }
+      if(!works){ cls.push("fail"); }
+      var name = LABEL[dev] + " into a " + (inp === "sink" ? "sinking" : "sourcing") + " input";
+      return '<tr class="' + cls.join(" ") + '">' +
+             "<td>" + name + "</td>" +
+             "<td>on</td>" +
+             '<td class="mono">' + off.volts + " V</td>" +
+             '<td class="mono">' + on.volts + " V</td>" +
+             '<td class="mono">' + (function(v){ return (v<0?"\u2212"+(-v):v)+" V"; })(on.volts - on.comRail) + "</td>" +
+             "<td>" + (works ? "comes on" : "never comes on") + "</td></tr>";
+    }).join("");
+  }
+
+  /* ---- wiring ------------------------------------------------------------ */
+  [["d-pnp","dev","pnp"],["d-npn","dev","npn"],["d-dry","dev","dry"],
+   ["i-sink","inp","sink"],["i-src","inp","src"],["m-0v","meter","0v"],["m-com","meter","com"]].forEach(function(b){
+    $(b[0]).addEventListener("click", function(){ st[b[1]] = b[2]; paint(); });
+  });
+  $("t-tog").addEventListener("click", function(){ st.target = !st.target; paint(); });
+
+  $("p-ab").addEventListener("click", function(){
+    st.inp = "sink"; st.dev = "pnp"; paint();
+    $("v3").textContent = "CompactLogix L16ER. Rockwell calls the embedded inputs sinking and it is " +
+      "not selectable, so the field device has to supply the current. That means PNP, and it means a " +
+      "pushbutton gets its feed from +24 V.";
+    $("v3").className = "verdict good";
+  });
+  $("p-s1").addEventListener("click", function(){
+    st.inp = "sink"; st.dev = "pnp"; paint();
+    $("v3").textContent = "S7-1200 with 1M landed on M. The inputs sink, so field devices must source: " +
+      "PNP again. This is how the bench is normally wired, which is why both controllers want the same " +
+      "sensor.";
+    $("v3").className = "verdict good";
+  });
+  $("p-s2").addEventListener("click", function(){
+    st.inp = "src"; st.dev = "npn"; paint();
+    $("v3").textContent = "S7-1200 with 1M landed on L+ instead. The same inputs now source, so the " +
+      "field device must sink and you need NPN. One wire moved, and every sensor on the machine is now " +
+      "the wrong part number.";
+    $("v3").className = "verdict good";
+  });
+
+  paint();
+})();
+</script>
+<script>
+(function(){
+  "use strict";
+  var $ = function(id){ return document.getElementById(id); };
+  var NS = "http://www.w3.org/2000/svg";
+  function overlay(g, list){
+    g.innerHTML = "";
+    list.forEach(function(d){
+      /* a panel-coloured underlay hides the grey wire in the gaps between dashes */
+      var u = document.createElementNS(NS, "path");
+      u.setAttribute("d", d); u.setAttribute("fill", "none");
+      u.setAttribute("stroke", "var(--panel)"); u.setAttribute("stroke-width", "5");
+      var p = document.createElementNS(NS, "path");
+      p.setAttribute("d", d); p.setAttribute("class", "wire hot flow");
+      g.appendChild(u); g.appendChild(p);
+    });
+  }
+  function vtxt(v){ return (v < 0 ? "−" + (-v) : v) + " V"; }
+
+  /* ---- station 4: four inputs, one common ------------------------------- */
+  var ROWY = [140, 195, 250, 305];
+  var g4 = { dev:["pnp","pnp","pnp","pnp"], inp:"sink", target:false };
+  var rows = $("g4-rows");
+  ROWY.forEach(function(y, i){
+    rows.insertAdjacentHTML("beforeend",
+      '<rect x="110" y="' + (y-18) + '" width="120" height="36" rx="3" class="box"/>' +
+      '<circle id="g4-sl' + i + '" cx="128" cy="' + y + '" r="6" class="led"/>' +
+      '<text id="g4-st' + i + '" x="182" y="' + (y+5) + '" text-anchor="middle" class="lbl">PNP</text>' +
+      '<line id="g4-sig' + i + '" x1="230" y1="' + y + '" x2="520" y2="' + y + '" class="wire"/>' +
+      '<circle cx="520" cy="' + y + '" r="5" class="fill"/>' +
+      '<text x="532" y="' + (y-8) + '" class="tiny">I0.' + i + '</text>' +
+      '<rect x="600" y="' + (y-12) + '" width="56" height="24" rx="2" class="box"/>' +
+      '<text x="628" y="' + (y+4) + '" text-anchor="middle" class="tiny">opto</text>' +
+      '<line x1="525" y1="' + y + '" x2="600" y2="' + y + '" class="wire"/>' +
+      '<line x1="656" y1="' + y + '" x2="760" y2="' + y + '" class="wire"/>' +
+      '<circle id="g4-led' + i + '" cx="708" cy="' + (y-16) + '" r="7" class="led"/>');
+  });
+  function g4paint(){
+    var sink = (g4.inp === "sink");
+    var on = g4.dev.map(function(d){ return g4.target && (d === "pnp") === sink; });
+    var flows = [], any = false;
+    ROWY.forEach(function(y, i){
+      $("g4-st" + i).textContent = g4.dev[i].toUpperCase();
+      $("g4-sl" + i).classList.toggle("on", g4.target);
+      $("g4-led" + i).classList.toggle("on", on[i]);
+      $("g4-d" + i).textContent = "I0." + i + " · " + g4.dev[i].toUpperCase();
+      $("g4-d" + i).setAttribute("aria-pressed", g4.dev[i] === "npn");
+      if(on[i]){
+        any = true;
+        flows.push(sink ? "M230," + y + " H600" : "M600," + y + " H230");
+        flows.push(sink ? "M656," + y + " H760 V316" : "M760,316 V" + y + " H656");
+      }
+    });
+    if(any){ flows.push(sink ? "M760,328 V392" : "M870,40 V362 H760 V328"); }
+    overlay($("g4-flow"), flows);
+    $("g4-com-n").classList.toggle("off", !sink);
+    $("g4-com-p").classList.toggle("off", sink);
+    $("g4-comlbl").textContent = sink ? "1M to 0 V" : "1M to +24 V";
+    $("g4-railp").classList.toggle("hot", any); $("g4-railn").classList.toggle("hot", any);
+    $("g4-sink").setAttribute("aria-pressed", sink);
+    $("g4-src").setAttribute("aria-pressed", !sink);
+    $("g4-tog").setAttribute("aria-pressed", g4.target);
+    $("g4-tog").textContent = g4.target ? "All targets present" : "All targets absent";
+    $("g4-ro").innerHTML = ROWY.map(function(y, i){
+      return '<div><span>I0.' + i + '</span><span class="val' + (on[i] ? " on" : "") + '">' +
+             (on[i] ? "ON" : "off") + "</span></div>";
+    }).join("");
+    var nP = g4.dev.filter(function(d){ return d === "pnp"; }).length, nN = 4 - nP;
+    var want = sink ? "pnp" : "npn", wrong = g4.dev.map(function(d, i){ return d !== want ? "I0." + i : null; })
+                .filter(Boolean);
+    var v = $("g4-v"), msg, kind;
+    if(nP && nN){
+      msg = "Mixed group. With 1M " + (sink ? "on 0 V the inputs sink, so the PNP sensors work" :
+            "on +24 V the inputs source, so the NPN sensors work") + " and " + wrong.join(", ") +
+            (wrong.length > 1 ? " never come on" : " never comes on") + ". Move 1M and the dead ones swap. " +
+            "No position of that one wire serves both types. The fixes: sensors of one type per group, " +
+            "the odd one on a group with its own common, or an interposing relay. On the L16ER the inputs " +
+            "are fixed sinking, so an NPN sensor will not work on any of them.";
+      kind = "bad";
+    } else if(wrong.length){
+      msg = "Every sensor is " + (nP ? "PNP" : "NPN") + " and 1M is on " + (sink ? "0 V" : "+24 V") +
+            ", so the inputs " + (sink ? "sink" : "source") + " and so do the sensors. Nothing on this group " +
+            "can come on. Move the one common wire and all four start working.";
+      kind = "bad";
+    } else {
+      msg = "One type on the group, and the common matches it. Put targets in front and all four inputs " +
+            "come on. Now swap one sensor to the other type.";
+      kind = "good";
+    }
+    v.textContent = msg; v.className = "verdict " + kind;
+  }
+  [0,1,2,3].forEach(function(i){
+    $("g4-d" + i).addEventListener("click", function(){
+      g4.dev[i] = (g4.dev[i] === "pnp") ? "npn" : "pnp"; g4paint();
+    });
+  });
+  $("g4-sink").addEventListener("click", function(){ g4.inp = "sink"; g4paint(); });
+  $("g4-src").addEventListener("click", function(){ g4.inp = "src"; g4paint(); });
+  $("g4-tog").addEventListener("click", function(){ g4.target = !g4.target; g4paint(); });
+  g4paint();
+
+  /* ---- station 5: outputs ---------------------------------------------- */
+  var o = { type:"src", ret:"0", load:"lamp", bit:false, kick:false };
+  var kickT = null;
+  function opaint(msg, kind){
+    var src = (o.type === "src"), to0 = (o.ret === "0");
+    var works = (src === to0);
+    var on = o.bit && works;
+    /* blade: open, or closed to L+ (sourcing) or to M (sinking) */
+    var b = $("o-blade");
+    if(o.bit){ b.setAttribute("x2", 238); b.setAttribute("y2", src ? 162 : 248); }
+    else { b.setAttribute("x2", 244); b.setAttribute("y2", 205); }
+    $("o-type").textContent = src ? "sourcing: switches to L+" : "sinking: switches to M";
+    $("o-rn").classList.toggle("off", !to0); $("o-rp").classList.toggle("off", to0);
+    $("o-retlbl").textContent = to0 ? "return to 0 V" : "return to +24 V";
+    $("o-lamp").classList.toggle("off", o.load !== "lamp");
+    $("o-coil").classList.toggle("off", o.load !== "coil");
+    /* the coil's diode: cathode to whichever end is positive, and that end is 14 */
+    var plusLeft = src;
+    $("o-diode").style.transform = plusLeft ? "none" : "scaleX(-1)";
+    $("o-tl").textContent = plusLeft ? "14" : "13"; $("o-tr").textContent = plusLeft ? "13" : "14";
+
+    var f = [];
+    if(on && src){
+      f = ["M160,40 V160 H230", "M238,162 L300,205 H364", "M376,205 H578", "M622,205 H760 V370"];
+    } else if(on && !src){
+      f = ["M760,40 V205 H622", "M578,205 H376", "M364,205 H300 L238,248", "M230,250 H160 V370"];
+    }
+    if(o.kick){ f.push(src ? "M622,205 H630 V245" : "M578,205 H570 V245", src ? "M570,245 V205 H578" : "M630,245 V205 H622"); }
+    $("o-dtri").style.fill = o.kick ? "var(--live)" : "var(--ink)";
+    overlay($("o-flow"), f);
+    $("o-railp").classList.toggle("hot", on); $("o-railn").classList.toggle("hot", on);
+    $("o-lampc").classList.toggle("on", on && o.load === "lamp");
+    $("o-coilc").style.fill = (on || o.kick) ? "var(--live-soft)" : "";
+
+    /* readings, meter referenced to 0 V */
+    var q;
+    if(o.bit){ q = src ? 24 : 0; } else { q = to0 ? 0 : 24; }
+    var other = to0 ? 0 : 24, across = on ? 24 : 0;
+    if(o.kick){ q = src ? -1 : 25; }
+    $("o-v1").textContent = o.bit ? "1" : "0"; $("o-v1").className = "val" + (o.bit ? " on" : "");
+    $("o-v2").textContent = o.kick ? (src ? "about −0.8 V" : "about 24.8 V") : vtxt(q);
+    $("o-v3").textContent = o.kick ? "clamped by the diode" : vtxt(across);
+    $("o-v3").className = "val" + (on ? " on" : "");
+    $("o-v4").textContent = on ? (o.load === "lamp" ? "lit" : "pulled in") : "off";
+    $("o-v4").className = "val" + (on ? " on" : "");
+    $("o-meter").textContent = "Q0.0 to 0 V: " + $("o-v2").textContent;
+    ["o-src","o-snk","o-to0","o-to24","o-ldl","o-ldc"].forEach(function(id){
+      var k = { "o-src":src, "o-snk":!src, "o-to0":to0, "o-to24":!to0,
+                "o-ldl":o.load === "lamp", "o-ldc":o.load === "coil" }[id];
+      $(id).setAttribute("aria-pressed", k);
+    });
+    $("o-bit").setAttribute("aria-pressed", o.bit);
+    $("o-bit").textContent = o.bit ? "Turn Q0.0 off" : "Turn Q0.0 on";
+
+    if(msg === undefined){
+      if(!works){
+        var rail = src ? "+24 V" : "0 V";
+        msg = (src ? "Sourcing output" : "Sinking output") + " with the load returned to " + (to0 ? "0 V" : "+24 V") +
+              ". When the bit turns on, the transistor ties Q0.0 to " + rail + ", the same rail the load's " +
+              "other side is already on. Both ends of the load sit at " + rail + ", no difference, no current. " +
+              "The bit is on and the load does nothing, and from across the room that looks exactly like a " +
+              "dead output.";
+        kind = "bad";
+      } else if(on){
+        msg = src
+          ? "Sourcing output: the transistor connects Q0.0 to L+, so current leaves the PLC at Q0.0, goes through the load and returns to 0 V. The load's other side goes to 0 V."
+          : "Sinking output: the load's other side is on +24 V, current comes through the load into Q0.0, and the transistor returns it to M. The PLC terminal is the 0 V end of the load.";
+        kind = "good";
+      } else {
+        msg = "Output off. The transistor is open and no current flows. " +
+              (src ? "Q0.0 sits at 0 V, pulled down through the load." : "Q0.0 sits at +24 V, pulled up through the load, which is why a sinking output reads 24 V when it is off.");
+        kind = "";
+      }
+    }
+    var v = $("o-v"); v.textContent = msg; v.className = "verdict" + (kind ? " " + kind : "");
+  }
+  function setO(k, val){ if(kickT){ clearTimeout(kickT); kickT = null; } o.kick = false; o[k] = val; opaint(); }
+  $("o-src").addEventListener("click", function(){ setO("type","src"); });
+  $("o-snk").addEventListener("click", function(){ setO("type","snk"); });
+  $("o-to0").addEventListener("click", function(){ setO("ret","0"); });
+  $("o-to24").addEventListener("click", function(){ setO("ret","24"); });
+  $("o-ldl").addEventListener("click", function(){ setO("load","lamp"); });
+  $("o-ldc").addEventListener("click", function(){ setO("load","coil"); });
+  $("o-bit").addEventListener("click", function(){
+    if(kickT){ clearTimeout(kickT); kickT = null; }
+    var was = o.bit && ((o.type === "src") === (o.ret === "0"));
+    o.bit = !o.bit; o.kick = false;
+    if(!o.bit && was && o.load === "coil"){
+      o.kick = true;
+      opaint("Q0.0 off. The transistor opens, but the coil's magnetic field keeps its current moving the same way, and the only path left is the diode across the coil. The current circulates there and dies away, slowed down here. Without a diode the S7-1200's DC outputs clamp the spike themselves: Siemens specifies the inductive turn-off voltage as limited to L+ minus 48 V. The diode at the coil keeps that spike off the wiring altogether.", "");
+      kickT = setTimeout(function(){ o.kick = false; kickT = null; opaint(); }, 1500);
+    } else { opaint(); }
+  });
+  $("o-pab").addEventListener("click", function(){
+    if(kickT){ clearTimeout(kickT); kickT = null; } o.kick = false;
+    o.type = "src"; o.ret = "0";
+    opaint("CompactLogix 1769-L16ER-BB1B. Rockwell lists its 16 embedded outputs as sourcing, and like the inputs they are fixed. Every load on these outputs returns to 0 V.", "good");
+  });
+  $("o-ps7").addEventListener("click", function(){
+    if(kickT){ clearTimeout(kickT); kickT = null; } o.kick = false;
+    o.type = "src"; o.ret = "0";
+    opaint("CPU 1214C DC/DC/DC. The ten onboard outputs are sourcing MOSFETs rated 0.5 A each, or 5 W of lamp. Loads return to 0 V, the same as on the L16ER. Unlike the inputs there is no common to move: sinking DC outputs exist on other modules, but neither of our CPUs has them on board.", "good");
+  });
+  opaint();
+})();
+</script>
+<script>
+/* Embed mode for the HTML deck (build_html_deck.py). In a slide frame named "embed:N" the page
+   shows station N by itself, scaled to fill the slide. Any other window name: nothing changes. */
+(function(){
+  var nm=window.name||""; if(nm.indexOf("embed")!==0) return;
+  var w=document.querySelector(".wrap"), st=document.querySelectorAll(".wrap > .station");
+  if(!w||!st.length) return;
+  var n=parseInt((nm.split(":")[1]||"").replace(/\D/g,""),10)||1; if(n>st.length) n=1;
+  var keep=st[n-1];
+  Array.prototype.forEach.call(w.children,function(c){ if(c!==keep) c.style.display="none"; });
+  var css=document.createElement("style");
+  css.textContent="html,body{height:100%;overflow:hidden;margin:0}"+
+    ".wrap{max-width:none;width:1000px;padding:12px 0 0;margin:0;position:absolute;left:50%;top:0;transform-origin:50% 0}"+
+    ".wrap > .station{margin:0}";
+  document.head.appendChild(css);
+  function fit(){
+    var h=(keep.offsetHeight||1)+30;
+    var s=Math.min(innerWidth/1010, innerHeight/h, 1.25);
+    w.style.transform="translateX(-50%) scale("+s+")";
+  }
+  fit(); addEventListener("resize",fit); setTimeout(fit,250);
+  if(window.ResizeObserver) new ResizeObserver(fit).observe(keep);
+  /* hand navigation keys to the deck so its arrow keys keep working after a click in here */
+  addEventListener("keydown",function(e){
+    var tg=e.target&&e.target.tagName;
+    var nav=["ArrowRight","ArrowLeft","PageDown","PageUp","Home","End","Escape","f","F","n","N","o","O"];
+    var ok=nav.indexOf(e.key)>=0 && tg!=="INPUT" && tg!=="SELECT";
+    if(e.key===" " && tg!=="BUTTON" && tg!=="INPUT" && tg!=="SELECT") ok=true;
+    if(ok){ e.preventDefault(); parent.postMessage({deckKey:e.key},"*"); }
+  });
+})();
+</script>
+</body>
+</html>

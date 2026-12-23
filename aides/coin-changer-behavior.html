@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Coin Changer — Expected Behavior</title>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+  :root{
+    --ground:#EDEFEE; --panel:#FAFBFA; --ink:#14181D; --soft:#5A646B;
+    --rule:#C6CFD2; --rule-soft:#DFE5E6;
+    --live:#C87A00; --live-soft:#F6E6C8; --dead:#98A2A8;
+    --fault:#8A2A22; --fault-soft:#F2E3E0;
+    --shadow:0 1px 0 rgba(20,24,29,.05), 0 8px 24px -18px rgba(20,24,29,.5);
+  }
+  @media (prefers-color-scheme: dark){
+    :root:not([data-theme="light"]){
+      --ground:#14181A; --panel:#1C2124; --ink:#E7ECEC; --soft:#98A3A8;
+      --rule:#394246; --rule-soft:#2A3134;
+      --live:#F0A63A; --live-soft:#3A2C12; --dead:#5C666B;
+      --fault:#E08C82; --fault-soft:#3A2320;
+      --shadow:0 1px 0 rgba(0,0,0,.3), 0 8px 24px -18px #000;
+    }
+  }
+  :root[data-theme="dark"]{
+    --ground:#14181A; --panel:#1C2124; --ink:#E7ECEC; --soft:#98A3A8;
+    --rule:#394246; --rule-soft:#2A3134;
+    --live:#F0A63A; --live-soft:#3A2C12; --dead:#5C666B;
+    --fault:#E08C82; --fault-soft:#3A2320;
+    --shadow:0 1px 0 rgba(0,0,0,.3), 0 8px 24px -18px #000;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--ground);color:var(--ink);
+       font-family:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+       font-size:16px;line-height:1.6;-webkit-font-smoothing:antialiased;
+       -webkit-text-size-adjust:100%;text-size-adjust:100%}
+  .wrap{max-width:960px;margin:0 auto;padding:2.5rem 1.25rem 5rem}
+  .eyebrow{font-family:"Barlow Semi Condensed",sans-serif;font-weight:600;
+           text-transform:uppercase;letter-spacing:.14em;font-size:.8rem;color:var(--soft);margin:0 0 .4rem}
+  h1{font-family:"Barlow Semi Condensed",sans-serif;font-weight:700;font-size:2.7rem;
+     line-height:1.05;margin:0 0 .6rem;letter-spacing:-.01em;text-wrap:balance}
+  .lede{max-width:64ch;color:var(--soft);margin:0 0 2.25rem}
+  .station{background:var(--panel);border:1px solid var(--rule);border-radius:4px;
+           box-shadow:var(--shadow);margin:0 0 1.75rem;overflow:hidden}
+  .station > header{display:flex;align-items:baseline;gap:.9rem;padding:1rem 1.35rem;
+                    border-bottom:1px solid var(--rule-soft);flex-wrap:wrap}
+  .num{font-family:"IBM Plex Mono",monospace;font-size:.85rem;font-weight:600;color:var(--live);
+       letter-spacing:.06em}
+  .station h2{font-family:"Barlow Semi Condensed",sans-serif;font-weight:600;font-size:1.5rem;
+              margin:0;letter-spacing:.01em}
+  .station .sub{margin-left:auto;font-size:.85rem;color:var(--soft);text-align:right}
+  .body{padding:1.6rem 1.35rem}
+  .plate{display:flex;flex-wrap:wrap;gap:2.25rem;align-items:flex-start}
+  .grp{display:flex;flex-direction:column;gap:.7rem;align-items:flex-start}
+  .grp > span{font-family:"Barlow Semi Condensed",sans-serif;font-weight:600;font-size:.74rem;
+              letter-spacing:.11em;text-transform:uppercase;color:var(--soft)}
+  .grp .row{display:flex;gap:.6rem;flex-wrap:wrap}
+  .circle{width:4.6rem;height:4.6rem;border-radius:50%;border:2px solid var(--rule);
+          background:var(--panel);color:var(--ink);display:flex;align-items:center;justify-content:center;
+          text-align:center;font-family:"Barlow Semi Condensed",sans-serif;font-weight:700;font-size:.82rem;
+          letter-spacing:.02em;line-height:1.1;padding:.3rem;cursor:pointer;
+          transition:background .12s,border-color .12s,opacity .12s;flex:none}
+  .circle:hover:not(:disabled){border-color:var(--live)}
+  .circle:focus-visible{outline:2px solid var(--live);outline-offset:2px}
+  .circle.on{background:var(--live-soft);border-color:var(--live)}
+  .circle:disabled{opacity:.35;cursor:not-allowed}
+  .circle.vend{width:5.4rem;height:5.4rem;background:var(--ink);color:var(--panel);border-color:var(--ink);
+               font-size:.95rem}
+  .circle.vend:hover:not(:disabled){border-color:var(--live);background:var(--live)}
+  .circle.vend:disabled{background:var(--dead);border-color:var(--dead);color:var(--panel);opacity:.6}
+  .reset-btn{font-family:"Barlow Semi Condensed",sans-serif;font-weight:600;font-size:.9rem;
+         letter-spacing:.05em;text-transform:uppercase;cursor:pointer;align-self:center;
+         background:var(--panel);color:var(--ink);border:1.5px dashed var(--rule);
+         border-radius:3px;padding:.6rem 1.1rem;transition:border-color .12s}
+  .reset-btn:hover{border-color:var(--fault);color:var(--fault)}
+  .reset-btn:focus-visible{outline:2px solid var(--live);outline-offset:2px}
+  .lamp{width:4.6rem;height:4.6rem;border-radius:50%;border:2px solid var(--rule);background:var(--panel);
+        display:flex;align-items:center;justify-content:center;text-align:center;
+        font-family:"Barlow Semi Condensed",sans-serif;font-weight:700;font-size:.78rem;
+        text-transform:uppercase;letter-spacing:.03em;transition:background .15s,border-color .15s;flex:none}
+  .lamp.lit-live{background:var(--live-soft);border-color:var(--live)}
+  .lamp.lit-fault{background:var(--fault-soft);border-color:var(--fault)}
+  .verdict{margin:1.4rem 0 0;padding:.85rem 1rem;border-left:3px solid var(--rule);
+           background:var(--ground);border-radius:0 3px 3px 0;font-size:.95rem;min-height:1.4rem}
+  .verdict.bad{border-left-color:var(--fault)}
+  .verdict.good{border-left-color:var(--live)}
+  .callout{background:var(--ground);border:1px solid var(--rule);border-radius:6px;
+           padding:1rem 1.15rem;margin:0 0 1.35rem}
+  .callout h3{font-family:"Barlow Semi Condensed",sans-serif;font-size:.78rem;letter-spacing:.09em;
+              text-transform:uppercase;font-weight:700;color:var(--soft);margin:0 0 .55rem}
+  .callout p{margin:0 0 .7rem;font-size:.95rem}
+  .callout p:last-child{margin-bottom:0}
+  .callout ul{margin:0 0 .7rem;padding-left:1.2rem;font-size:.95rem}
+  .callout li{margin:0 0 .4rem}
+  footer{margin-top:2.5rem;padding-top:1.25rem;border-top:1px solid var(--rule);
+         font-size:.85rem;color:var(--soft);max-width:70ch}
+  footer p{margin:.5rem 0}
+  @media (max-width:640px){ h1{font-size:2.1rem} .plate{gap:1.5rem} .circle{width:4.1rem;height:4.1rem;font-size:.74rem} }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <p class="eyebrow">EET 2410 &middot; Mechatronics I &middot; Session 7 aide, draft</p>
+  <h1>Coin Changer — Expected Behavior</h1>
+  <p class="lede">This is the machine session 7's lab is supposed to produce: five coin buttons, a vend
+    button, a reset button, and three result lamps. Press coins in any combination, press vend, see what
+    lights up. No totals shown here on purpose &mdash; the machine doesn't display a running balance, and
+    neither should your mental model of it while you're designing the logic.</p>
+
+  <div class="station">
+    <header>
+      <span class="num">01</span>
+      <h2>The panel</h2>
+      <span class="sub">$.35 candy bar</span>
+    </header>
+    <div class="body">
+
+      <div class="plate">
+        <div class="grp">
+          <span>Dimes</span>
+          <div class="row">
+            <button id="b-d1" class="circle" type="button">Dime&nbsp;1</button>
+            <button id="b-d2" class="circle" type="button">Dime&nbsp;2</button>
+            <button id="b-d3" class="circle" type="button">Dime&nbsp;3</button>
+          </div>
+        </div>
+        <div class="grp">
+          <span>Quarters</span>
+          <div class="row">
+            <button id="b-q1" class="circle" type="button">Quarter&nbsp;1</button>
+            <button id="b-q2" class="circle" type="button">Quarter&nbsp;2</button>
+          </div>
+        </div>
+        <div class="grp">
+          <span>Sale</span>
+          <div class="row">
+            <button id="b-vend" class="circle vend" type="button">Vend</button>
+            <button id="b-reset" class="reset-btn" type="button">Reset</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="plate" style="margin-top:1.6rem">
+        <div class="grp">
+          <span>Result</span>
+          <div class="row">
+            <div id="lamp-accept" class="lamp">Accept</div>
+            <div id="lamp-change" class="lamp">Change</div>
+            <div id="lamp-reject" class="lamp">Reject</div>
+          </div>
+        </div>
+      </div>
+
+      <p id="verdict" class="verdict"></p>
+    </div>
+  </div>
+
+  <div class="callout">
+    <h3>The rule this panel is built from</h3>
+    <p>Candy bar is $.35. Any of the three dime buttons and either of the two quarter buttons can be
+      pressed, in any combination, in any order &mdash; there's no required sequence. Press Vend when
+      you're ready: Accept lights if you've put in enough, Change lights alongside it if you put in more
+      than enough, and Reject lights if you press Vend without enough in yet.</p>
+    <p>Vend doesn't lock anything out on a reject. If the machine rejects you, keep dropping coins and
+      press Vend again. Accept and Change are different: once either one lights, the coin buttons and
+      Vend all go dead until Reset is pressed. The sale is done; press Reset to clear the machine for the
+      next customer.</p>
+  </div>
+
+  <div class="callout">
+    <h3>Why Reset is its own button, not something Vend does</h3>
+    <p>The obvious-looking design (Vend both decides the sale and clears the coin buttons for next time)
+      doesn't actually work. Accept, Change, and Reject all depend on which coin buttons are remembered
+      as pressed. If Vend also resets that memory, it's erasing the exact information it just used, and
+      it's doing it on every scan Vend is physically held down, not once. The result lamp would be true
+      for a scan or two, a few milliseconds, then go dark again while your finger is still on the button.
+      That's not a bug you'd catch by eye at the bench, it would just look like the logic never worked. A
+      separate Reset button sidesteps the problem: Vend only ever reads the coin memory, nothing ever
+      clears it but Reset itself.</p>
+  </div>
+
+  <footer>
+    <p>Reference behavior for EET 2410 Session 7 (Programming Combinational Logic / Truth Tables), Lab
+      5.1, Coin Changer. Draft, revised 2026-09-19.</p>
+  </footer>
+</div>
+
+<script>
+(function(){
+  var $ = function(id){ return document.getElementById(id); };
+  var PRICE = 0.35;
+  var COIN_VAL = { d1:0.10, d2:0.10, d3:0.10, q1:0.25, q2:0.25 };
+  var COIN_IDS = ["b-d1","b-d2","b-d3","b-q1","b-q2"];
+  var COIN_KEY = { "b-d1":"d1", "b-d2":"d2", "b-d3":"d3", "b-q1":"q1", "b-q2":"q2" };
+
+  var st = { d1:false, d2:false, d3:false, q1:false, q2:false,
+             accept:false, change:false, reject:false };
+
+  function total(){
+    var t = 0;
+    for(var k in COIN_VAL){ if(st[k]) t += COIN_VAL[k]; }
+    return Math.round(t * 100) / 100;
+  }
+  function locked(){ return st.accept || st.change; }
+
+  function paint(){
+    COIN_IDS.forEach(function(id){
+      var key = COIN_KEY[id], b = $(id);
+      b.classList.toggle("on", st[key]);
+      b.disabled = st[key] || locked();
+    });
+    $("b-vend").disabled = locked();
+
+    setLamp("lamp-accept", st.accept, "live");
+    setLamp("lamp-change", st.change, "live");
+    setLamp("lamp-reject", st.reject, "fault");
+
+    var v = $("verdict");
+    if(st.change){
+      v.textContent = "Change due. Candy bar dispensed, extra coins returned. Press Reset for the next customer.";
+      v.className = "verdict good";
+    } else if(st.accept){
+      v.textContent = "Accepted. Candy bar dispensed, exact change. Press Reset for the next customer.";
+      v.className = "verdict good";
+    } else if(st.reject){
+      v.textContent = "Rejected: not enough yet. Add another coin and press Vend again, or press Reset to start over.";
+      v.className = "verdict bad";
+    } else if(total() > 0){
+      v.textContent = "Coins in. Press Vend when ready, or keep adding coins.";
+      v.className = "verdict";
+    } else {
+      v.textContent = "Idle. Insert coins, then press Vend.";
+      v.className = "verdict";
+    }
+  }
+
+  function setLamp(id, on, kind){
+    var el = $(id);
+    el.classList.remove("lit-live", "lit-fault");
+    if(on){ el.classList.add(kind === "fault" ? "lit-fault" : "lit-live"); }
+  }
+
+  COIN_IDS.forEach(function(id){
+    $(id).addEventListener("click", function(){
+      if($(id).disabled) return;
+      st[COIN_KEY[id]] = true;
+      paint();
+    });
+  });
+
+  $("b-vend").addEventListener("click", function(){
+    if(locked()) return;
+    var t = total();
+    if(t < PRICE){
+      st.reject = true; st.accept = false; st.change = false;
+    } else {
+      st.accept = true; st.reject = false;
+      st.change = t > PRICE;
+    }
+    paint();
+  });
+
+  $("b-reset").addEventListener("click", function(){
+    st.d1 = st.d2 = st.d3 = st.q1 = st.q2 = false;
+    st.accept = st.change = st.reject = false;
+    paint();
+  });
+
+  paint();
+})();
+</script>
+</body>
+</html>

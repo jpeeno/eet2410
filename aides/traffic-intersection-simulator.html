@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Traffic Intersection Simulator</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  /* Layout: one bench. Controls on top, the intersection and the six timers side by side,
+     a strip chart underneath, then a verdict that says what the scan just did. */
+  :root{
+    --ground:#EDEFEE; --panel:#FAFBFA; --ink:#14181D; --soft:#5A646B;
+    --rule:#C6CFD2; --rule-soft:#DFE5E6;
+    --live:#C87A00; --live-soft:#F6E6C8; --dead:#98A2A8;
+    --ramp:#3F66A0; --ramp-soft:#DCE6F4;
+    --fault:#6E2F2A; --fault-soft:#F2E6E3; --good:#2F7D32; --good-soft:#E3F1E4;
+    --clash:#B0268F; --lg:#2F9E44; --ly:#E8B400; --lr:#C92A2A; --loff:#D5DBDD; --road:#B7C0C4;
+    --shadow:0 1px 0 rgba(20,24,29,.05), 0 8px 24px -18px rgba(20,24,29,.5);
+    color-scheme:light;
+  }
+  @media (prefers-color-scheme: dark){
+    :root:not([data-theme="light"]){
+      --ground:#14181A; --panel:#1C2124; --ink:#E7ECEC; --soft:#98A3A8;
+      --rule:#394246; --rule-soft:#2A3134;
+      --live:#F0A63A; --live-soft:#3A2C12; --dead:#5C666B;
+      --ramp:#7FA3DB; --ramp-soft:#1F2E45;
+      --fault:#E08C82; --fault-soft:#3A2320; --good:#6FBF73; --good-soft:#1F3321;
+      --clash:#E56BC8; --lg:#4CC46A; --ly:#F2C230; --lr:#EF5B5B; --loff:#2E3639; --road:#2A3235;
+      --shadow:0 1px 0 rgba(0,0,0,.3), 0 8px 24px -18px #000;
+      color-scheme:dark;
+    }
+  }
+  :root[data-theme="dark"]{
+    --ground:#14181A; --panel:#1C2124; --ink:#E7ECEC; --soft:#98A3A8;
+    --rule:#394246; --rule-soft:#2A3134;
+    --live:#F0A63A; --live-soft:#3A2C12; --dead:#5C666B;
+    --ramp:#7FA3DB; --ramp-soft:#1F2E45;
+    --fault:#E08C82; --fault-soft:#3A2320; --good:#6FBF73; --good-soft:#1F3321;
+    --clash:#E56BC8; --lg:#4CC46A; --ly:#F2C230; --lr:#EF5B5B; --loff:#2E3639; --road:#2A3235;
+    --shadow:0 1px 0 rgba(0,0,0,.3), 0 8px 24px -18px #000;
+    color-scheme:dark;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--ground);color:var(--ink);padding-inline:16px;
+       font:400 15px/1.55 "IBM Plex Sans",system-ui,-apple-system,sans-serif}
+  .wrap{max-width:1040px;margin:0 auto;padding-block:1.75rem 3rem}
+  .eyebrow{font:600 .8rem "Barlow Semi Condensed",system-ui,sans-serif;letter-spacing:.14em;
+           text-transform:uppercase;color:var(--soft);margin:0 0 .35rem}
+  h1{font:700 2.5rem/1.05 "Barlow Semi Condensed",system-ui,sans-serif;margin:0 0 .6rem;text-wrap:balance}
+  h2{font:600 1.2rem/1.15 "Barlow Semi Condensed",system-ui,sans-serif;margin:0;text-wrap:balance}
+  .lede{max-width:66ch;color:var(--soft);margin:0 0 1.4rem}
+  button{font:500 .95rem "IBM Plex Sans",system-ui,sans-serif;cursor:pointer;
+         background:var(--panel);color:var(--ink);border:1.5px solid var(--rule);
+         border-radius:3px;padding:.5rem .95rem;transition:background .12s,border-color .12s}
+  button:hover{border-color:var(--live)}
+  button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--live);outline-offset:2px}
+  button[aria-pressed="true"]{background:var(--live-soft);border-color:var(--live)}
+  .panel{background:var(--panel);border:1px solid var(--rule);border-radius:4px;box-shadow:var(--shadow);overflow:hidden;margin-bottom:1rem}
+  .phead{display:flex;align-items:baseline;gap:.75rem;padding:1rem 1.25rem .8rem;border-bottom:1px solid var(--rule-soft);flex-wrap:wrap}
+  .phead .sub{margin-left:auto;font-size:.85rem;color:var(--soft);text-align:right;max-width:46ch}
+  .body{padding:1rem 1.25rem 1.25rem;display:flex;flex-direction:column;gap:1rem}
+  .ctrl{display:flex;flex-wrap:wrap;gap:.75rem 1.5rem;align-items:flex-end}
+  .grp{display:flex;flex-direction:column;gap:.3rem;min-width:0}
+  .grp>.cap{font:600 .72rem "Barlow Semi Condensed",sans-serif;letter-spacing:.12em;text-transform:uppercase;color:var(--soft)}
+  .row{display:flex;flex-wrap:wrap;gap:.4rem}
+  .scn button{font-size:.9rem;text-align:left}
+  .pre{display:flex;gap:.4rem;flex-wrap:wrap}
+  .pre label{display:flex;flex-direction:column;font:600 .72rem "IBM Plex Mono",monospace;color:var(--soft)}
+  .pre input{width:4.2rem;font:500 .95rem "IBM Plex Mono",monospace;background:var(--panel);color:var(--ink);
+             border:1.5px solid var(--rule);border-radius:3px;padding:.35rem .4rem}
+  .check{display:flex;gap:.45rem;align-items:center;font-size:.92rem}
+  .view{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:1rem;align-items:start}
+  @media (max-width:820px){.view{grid-template-columns:minmax(0,1fr)}}
+  .box{border:1px solid var(--rule-soft);border-radius:3px;background:var(--panel);min-width:0}
+  .box svg{display:block;width:100%;height:auto}
+  svg .road{fill:var(--road)}
+  svg .stackbody{fill:var(--panel);stroke:var(--ink);stroke-width:2}
+  svg .lamp{stroke:var(--ink);stroke-width:1.5;fill:var(--loff)}
+  svg .lamp.g.on{fill:var(--lg)} svg .lamp.y.on{fill:var(--ly)} svg .lamp.r.on{fill:var(--lr)}
+  svg .tag{font:600 13px "Barlow Semi Condensed",sans-serif;fill:var(--ink);letter-spacing:.04em}
+  svg .tagsoft{font:500 12px "IBM Plex Mono",monospace;fill:var(--soft)}
+  svg .lane{stroke:var(--panel);stroke-width:3;stroke-dasharray:14 12;fill:none}
+  table.t{border-collapse:collapse;width:100%;font:500 .85rem "IBM Plex Mono",monospace}
+  table.t th{font:600 .7rem "Barlow Semi Condensed",sans-serif;letter-spacing:.12em;text-transform:uppercase;color:var(--soft);text-align:left;padding:.5rem .6rem;border-bottom:1px solid var(--rule-soft)}
+  table.t td{padding:.4rem .6rem;border-bottom:1px solid var(--rule-soft);vertical-align:middle}
+  .bar{height:.7rem;background:var(--ramp-soft);border-radius:2px;overflow:hidden;min-width:5rem}
+  .bar i{display:block;height:100%;width:0;background:var(--ramp)}
+  .pip{display:inline-block;width:.8rem;height:.8rem;border-radius:50%;border:1.5px solid var(--dead);vertical-align:middle}
+  .pip.on{background:var(--live);border-color:var(--live)}
+  tr.act td{background:var(--live-soft)}
+  .status{display:flex;flex-wrap:wrap;gap:.5rem 1.25rem;font:500 .9rem "IBM Plex Mono",monospace;padding:.6rem .85rem;border-top:1px solid var(--rule-soft)}
+  .status b{font-weight:600}
+  .pill{padding:.1rem .6rem;border-radius:99px;font:600 .8rem "IBM Plex Mono",monospace}
+  .pill.ok{background:var(--good-soft);color:var(--good)} .pill.bad{background:var(--fault-soft);color:var(--fault)}
+  canvas{display:block;width:100%;border:1px solid var(--rule-soft);border-radius:3px;background:var(--panel)}
+  .verdict{margin:0;padding:.75rem 1rem;border-left:3px solid var(--live);background:var(--ground);border-radius:0 3px 3px 0;font-size:.95rem}
+  .verdict.bad{border-left-color:var(--fault)}
+  .hint{font-size:.88rem;color:var(--soft);margin:0;max-width:78ch}
+  .legend{display:flex;flex-wrap:wrap;gap:.3rem 1rem;font-size:.82rem;color:var(--soft)}
+  .legend i{display:inline-block;width:.8rem;height:.8rem;border-radius:2px;margin-right:.35rem;vertical-align:-.1rem}
+  @media (prefers-reduced-motion: reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<main class="wrap">
+  <p class="eyebrow">EET 2410 &middot; Session 11 &middot; Lab 7.1</p>
+  <h1>Traffic Intersection Simulator</h1>
+  <p class="lede">The Siemens timer chain from the lab manual, running scan by scan at 20 ms. Set the six presets, watch the nine lamps and the six timers, then pick a wiring mistake and see what the intersection does with it.</p>
+
+  <section class="panel" aria-label="Controls">
+    <div class="phead"><h2>Setup</h2><span class="sub">Presets are in seconds. Cumulative mode treats them as interval lengths and adds them up.</span></div>
+    <div class="body">
+      <div class="ctrl">
+        <div class="grp"><span class="cap">Program</span>
+          <div class="row scn" id="scn">
+            <button type="button" data-s="chain" aria-pressed="true">Chain (works)</button>
+            <button type="button" data-s="parallel">Six in series, Logix rung</button>
+            <button type="button" data-s="cum">Parallel, cumulative presets</button>
+            <button type="button" data-s="qlights">Lamps from Q bits</button>
+            <button type="button" data-s="norestart">No restart link</button>
+          </div>
+        </div>
+      </div>
+      <div class="ctrl">
+        <div class="grp"><span class="cap">Interval presets (s)</span>
+          <div class="pre" id="pre"></div>
+        </div>
+        <div class="grp"><span class="cap">Run</span>
+          <div class="row">
+            <button type="button" id="go" aria-pressed="true">Running</button>
+            <button type="button" id="rst">Reset</button>
+          </div>
+        </div>
+        <div class="grp"><span class="cap">Speed</span>
+          <div class="row" id="spd">
+            <button type="button" data-v="1" aria-pressed="false">1x</button>
+            <button type="button" data-v="5" aria-pressed="true">5x</button>
+            <button type="button" data-v="20" aria-pressed="false">20x</button>
+          </div>
+        </div>
+      </div>
+      <div class="ctrl">
+        <label class="check" for="rednot"><input type="checkbox" id="rednot"> Write each red as NOT (green OR yellow)</label>
+        <label class="check" for="fix" id="fixwrap"><input type="checkbox" id="fix"> Add the "predecessor done" test to each lamp</label>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel" aria-label="Intersection and timers">
+    <div class="phead"><h2>Intersection</h2><span class="sub" id="intlabel">Interval 1</span></div>
+    <div class="body">
+      <div class="view">
+        <div class="box">
+          <svg viewBox="0 0 440 352" role="img" aria-label="Top view of the intersection with three lamp stacks" id="isvg">
+            <rect class="road" x="0" y="125" width="440" height="80"/>
+            <rect class="road" x="180" y="0" width="80" height="352"/>
+            <line class="lane" x1="0" y1="165" x2="180" y2="165"/><line class="lane" x1="260" y1="165" x2="440" y2="165"/>
+            <line class="lane" x1="220" y1="0" x2="220" y2="125"/><line class="lane" x1="220" y1="205" x2="220" y2="352"/>
+            <!-- stacks: x centers -->
+            <g id="stacks"></g>
+          </svg>
+        </div>
+        <div class="box">
+          <table class="t" aria-label="The six timers">
+            <thead><tr><th>Timer</th><th>IN</th><th>ET</th><th>Q</th></tr></thead>
+            <tbody id="tbody"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="legend"><span><i style="background:var(--lg)"></i>green</span><span><i style="background:var(--ly)"></i>yellow</span><span><i style="background:var(--lr)"></i>red</span><span><i style="background:var(--loff)"></i>lamp off</span></div>
+    </div>
+    <div class="status" id="status" aria-live="off"></div>
+  </section>
+
+  <section class="panel" aria-label="Strip chart">
+    <div class="phead"><h2>Last 60 seconds of simulated time</h2><span class="sub">One row per lamp stack. Hatched pink means two lamps in one stack at once. Grey means that stack is dark.</span></div>
+    <div class="body"><canvas id="cv" width="1000" height="190" aria-label="Strip chart of the three lamp stacks"></canvas>
+      <p class="verdict" id="verdict"></p>
+      <p class="hint">Dark scans are scans in which none of the nine lamps is lit. They last 20 ms here and a few milliseconds on a real CPU, so nobody sees them, but they show how a program behaves in the gap between one state and the next.</p>
+    </div>
+  </section>
+</main>
+
+<script>
+(function(){
+  var SCAN=20, BUFN=3000;
+  var NAMES=['N-S thru','N-S turn','E-W thru'];
+  var S={scn:'chain',pre:[5,5,5,5,5,5],t:[],run:true,speed:5,redNot:false,fix:false,
+         cycles:0,dark:0,confl:0,scans:0,prevQ6:false,A:[0,0,0,0,0,0],lamps:null,acc:0};
+  var buf=new Uint8Array(BUFN*3), conf=new Uint8Array(BUFN), pos=0, filled=0;
+  function $(s,r){return (r||document).querySelector(s);}
+  function $$(s,r){return Array.prototype.slice.call((r||document).querySelectorAll(s));}
+
+  /* ---- build static DOM ---- */
+  var pre=$('#pre');
+  for(var i=0;i<6;i++){
+    var l=document.createElement('label'); l.setAttribute('for','p'+i); l.textContent='T'+(i+1);
+    var inp=document.createElement('input'); inp.type='number'; inp.id='p'+i; inp.min=1; inp.max=30; inp.step=1; inp.value=5;
+    inp.addEventListener('change',onPre); l.appendChild(inp); pre.appendChild(l);
+  }
+  var tb=$('#tbody');
+  for(var k=0;k<6;k++){
+    var tr=document.createElement('tr'); tr.id='tr'+k;
+    tr.innerHTML='<td>Timer'+(k+1)+'</td><td><span class="pip" id="in'+k+'"></span></td><td><div class="bar"><i id="et'+k+'"></i></div></td><td><span class="pip" id="q'+k+'"></span></td>';
+    tb.appendChild(tr);
+  }
+  var SX=[90,350,220]; /* stack x for N-S thru, N-S turn, E-W thru */
+  var SY=[130,130,230];
+  var st=$('#stacks'), ns='http://www.w3.org/2000/svg';
+  function mk(tag,at,par){var e=document.createElementNS(ns,tag);for(var a in at)e.setAttribute(a,at[a]);par.appendChild(e);return e;}
+  var lampEl=[];
+  var placement=[{x:100,y:20,label:'N-S thru',lx:60},{x:310,y:20,label:'N-S turn',lx:270},{x:330,y:216,label:'E-W thru',lx:290}];
+  placement.forEach(function(p,i){
+    mk('rect',{'class':'stackbody',x:p.x,y:p.y,width:40,height:112,rx:4},st);
+    var t=mk('text',{'class':'tag',x:p.x+20,y:p.y+128,'text-anchor':'middle'},st); t.textContent=p.label;
+    lampEl[i]=['r','y','g'].map(function(c,j){return mk('circle',{'class':'lamp '+c,cx:p.x+20,cy:p.y+20+j*36,r:14},st);});
+  });
+
+  /* ---- scenarios ---- */
+  var TXT={
+    chain:'Each timer is enabled by the one before it, and Timer1 by NOT Timer6.Q. Interval k is "predecessor done and I am not". This is the program the lab wants.',
+    parallel:'A Logix TON passes its rung-in to its rung-out, so six in series all start at the same instant. With equal presets they finish together. Lamps driven from the timing bits show every interval at once, then everything resets and repeats.',
+    cum:'Same shared start, but the presets are 5, 10, 15 and so on. Each timing bit is true from time zero until its own preset, so the intervals overlap. Tick the predecessor-done box to see the fix.',
+    qlights:'The chain is right but the lamps read Q directly. A Q stays true from the moment its timer finishes until the whole cycle resets, so each lamp turns on at the right time and stays on.',
+    norestart:'Timer1 is enabled all the time. The chain runs once, every Q ends up true, and no interval is active any more. The reds written as an OR go dark and stay dark; write them as NOT (green OR yellow) and the intersection rests in all red.'
+  };
+
+  function pts(){
+    var p=S.pre.map(function(v){return Math.max(1,Math.min(30,+v||1));});
+    if(S.scn==='cum'){var a=0;return p.map(function(v){a+=v;return a;});}
+    return p;
+  }
+  function resetSim(){
+    S.t=[];for(var i=0;i<6;i++)S.t.push({et:0,q:false,inn:false});
+    S.cycles=0;S.dark=0;S.confl=0;S.scans=0;S.prevQ6=false;S.acc=0;
+    buf.fill(0);conf.fill(0);pos=0;filled=0;
+  }
+
+  /* ---- one scan ---- */
+  function scan(){
+    var t=S.t, pt=pts(), prevQ6=t[5].q, i;
+    for(i=0;i<6;i++){
+      var inn;
+      if(S.scn==='parallel'||S.scn==='cum') inn=!prevQ6;
+      else if(i===0) inn=(S.scn==='norestart')?true:!prevQ6;
+      else inn=t[i-1].q;
+      var T=t[i]; T.inn=inn;
+      if(inn){T.et=Math.min(T.et+SCAN,pt[i]*1000);T.q=T.et>=pt[i]*1000;}
+      else{T.et=0;T.q=false;}
+    }
+    if(t[5].q&&!S.prevQ6)S.cycles++;
+    S.prevQ6=t[5].q;
+    var q=t.map(function(x){return x.q;}), tt=t.map(function(x){return x.inn&&!x.q;}), A;
+    if(S.scn==='parallel') A=tt;
+    else if(S.scn==='cum') A=S.fix?tt.map(function(v,k){return v&&(k===0?true:q[k-1]);}):tt;
+    else if(S.scn==='qlights') A=q.slice();
+    else A=[!q[5]&&!q[0],q[0]&&!q[1],q[1]&&!q[2],q[2]&&!q[3],q[3]&&!q[4],q[4]&&!q[5]];
+    var G=[A[0],A[2],A[4]],Y=[A[1],A[3],A[5]],R;
+    if(S.redNot) R=[0,1,2].map(function(n){return !(G[n]||Y[n]);});
+    else R=[A[2]||A[3]||A[4]||A[5],A[0]||A[1]||A[4]||A[5],A[0]||A[1]||A[2]||A[3]];
+    var lit=0,movers=0,bad=false,codes=[];
+    for(var n=0;n<3;n++){
+      var c=(G[n]?1:0)+(Y[n]?1:0)+(R[n]?1:0); lit+=c;
+      if(G[n]||Y[n])movers++;
+      if(c>1)bad=true;
+      codes.push(c===0?0:c>1?4:G[n]?3:Y[n]?2:1);
+    }
+    if(movers>1)bad=true;
+    if(lit===0)S.dark++;
+    if(bad)S.confl++;
+    S.scans++; S.A=A; S.lamps={G:G,Y:Y,R:R,bad:bad,lit:lit};
+    buf[pos*3]=codes[0];buf[pos*3+1]=codes[1];buf[pos*3+2]=codes[2];conf[pos]=bad?1:0;
+    pos=(pos+1)%BUFN; if(filled<BUFN)filled++;
+  }
+
+  /* ---- drawing ---- */
+  function css(n){return getComputedStyle(document.documentElement).getPropertyValue(n).trim();}
+  function paintLamps(){
+    var L=S.lamps; if(!L)return;
+    for(var n=0;n<3;n++){
+      lampEl[n][0].classList.toggle('on',!!L.R[n]);
+      lampEl[n][1].classList.toggle('on',!!L.Y[n]);
+      lampEl[n][2].classList.toggle('on',!!L.G[n]);
+    }
+  }
+  var IV=['1 (N-S thru green)','2 (N-S thru yellow)','3 (N-S turn green)','4 (N-S turn yellow)','5 (E-W thru green)','6 (E-W thru yellow)'];
+  function paintTimers(){
+    var pt=pts();
+    for(var k=0;k<6;k++){
+      var T=S.t[k];
+      $('#in'+k).classList.toggle('on',T.inn);
+      $('#q'+k).classList.toggle('on',T.q);
+      $('#et'+k).style.width=(100*T.et/(pt[k]*1000)).toFixed(1)+'%';
+      $('#tr'+k).classList.toggle('act',T.inn&&!T.q);
+    }
+    var act=[];for(var i=0;i<6;i++)if(S.A[i])act.push(i);
+    $('#intlabel').textContent=act.length===1?('Interval '+IV[act[0]]):act.length===0?'No interval active':('Intervals active: '+act.map(function(i){return i+1;}).join(', '));
+  }
+  function paintStatus(){
+    var L=S.lamps||{bad:false};
+    var cyc=pts().reduce(function(a,b,i){return S.scn==='cum'?Math.max(a,b):a+b;},0);
+    $('#status').innerHTML=
+      '<span>Sim time <b>'+(S.scans*SCAN/1000).toFixed(1)+' s</b></span>'+
+      '<span>Cycles <b>'+S.cycles+'</b></span>'+
+      '<span>Cycle length <b>'+cyc+' s</b></span>'+
+      '<span>Conflict scans <b>'+S.confl+'</b></span>'+
+      '<span>Dark scans <b>'+S.dark+'</b></span>'+
+      '<span class="pill '+(L.bad?'bad':'ok')+'">'+(L.bad?'CONFLICT NOW':'No conflict now')+'</span>';
+  }
+  function paintVerdict(){
+    var v=$('#verdict'), msg=TXT[S.scn], bad=S.confl>0;
+    var extra='';
+    if(S.scans>0){
+      if(bad)extra=' Conflicts so far: '+S.confl+' scans ('+(S.confl*SCAN/1000).toFixed(1)+' s).';
+      else if(S.dark>0&&S.scn==='chain')extra=' Dark scans so far: '+S.dark+', about one per cycle. Tick the NOT (green OR yellow) box and the count stops growing, because red is then what you get when nothing says go.';
+    }
+    v.textContent=msg+extra; v.classList.toggle('bad',bad);
+  }
+  var cv=$('#cv'),cx=cv.getContext('2d');
+  function paintChart(){
+    var W=cv.width,H=cv.height,rows=3,rh=Math.floor((H-30)/rows),gap=6;
+    cx.clearRect(0,0,W,H);
+    var cols={0:css('--loff'),1:css('--lr'),2:css('--ly'),3:css('--lg'),4:css('--clash')};
+    var ink=css('--ink'),soft=css('--soft');
+    cx.font='600 24px "Barlow Semi Condensed",sans-serif';
+    var x0=140,w=W-x0-6;
+    for(var r=0;r<rows;r++){
+      var y=r*rh+4;
+      cx.fillStyle=ink;cx.textAlign='right';cx.fillText(NAMES[r],x0-10,y+rh/2-gap/2+8);
+      for(var px=0;px<w;px++){
+        var idx=Math.floor(px/w*BUFN), si=(pos+idx)%BUFN;
+        if(idx<BUFN-filled)continue;
+        var code=buf[si*3+r];
+        cx.fillStyle=cols[code]; cx.fillRect(x0+px,y,1,rh-gap);
+        if(code===4){cx.fillStyle=css('--panel');if(px%4<2)cx.fillRect(x0+px,y,1,rh-gap);}
+      }
+    }
+    cx.fillStyle=soft;cx.textAlign='left';cx.font='500 18px "IBM Plex Mono",monospace';
+    cx.fillText('-60 s',x0,H-6);cx.textAlign='right';cx.fillText('now',W-6,H-6);
+  }
+  function paintAll(){paintLamps();paintTimers();paintStatus();paintVerdict();paintChart();}
+
+  /* ---- controls ---- */
+  function setSeg(id,attr,val){$$('#'+id+' button').forEach(function(b){b.setAttribute('aria-pressed',String(b.getAttribute(attr)===String(val)));});}
+  $('#scn').addEventListener('click',function(e){
+    var b=e.target.closest('button');if(!b)return;
+    S.scn=b.getAttribute('data-s');setSeg('scn','data-s',S.scn);
+    $('#fixwrap').style.visibility=S.scn==='cum'?'visible':'hidden';
+    resetSim();paintAll();
+  });
+  $('#spd').addEventListener('click',function(e){var b=e.target.closest('button');if(!b)return;S.speed=+b.getAttribute('data-v');setSeg('spd','data-v',S.speed);});
+  $('#go').addEventListener('click',function(){S.run=!S.run;this.setAttribute('aria-pressed',String(S.run));this.textContent=S.run?'Running':'Paused';});
+  $('#rst').addEventListener('click',function(){resetSim();paintAll();});
+  $('#rednot').addEventListener('change',function(){S.redNot=this.checked;resetSim();paintAll();});
+  $('#fix').addEventListener('change',function(){S.fix=this.checked;resetSim();paintAll();});
+  function onPre(){S.pre=$$('#pre input').map(function(i){return +i.value||1;});resetSim();paintAll();}
+  $('#fixwrap').style.visibility='hidden';
+
+  /* ---- main loop ---- */
+  var last=performance.now();
+  function frame(now){
+    var dt=Math.min(100,now-last);last=now;
+    if(S.run){
+      S.acc+=dt*S.speed;
+      var n=0;while(S.acc>=SCAN&&n<4000){scan();S.acc-=SCAN;n++;}
+      paintAll();
+    }
+    requestAnimationFrame(frame);
+  }
+  window.__sim={S:S,scan:scan,reset:resetSim};  /* handle for headless checks */
+  resetSim();scan();paintAll();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

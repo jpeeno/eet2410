@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Panel Bench</title>
+<style>
+  /* One bench, three panels. 1: how hot a sealed box gets. 2: what the 24 V supply can carry.
+     3: whether a feeder tap meets the 10 foot or 25 foot rule. Every number can be edited. */
+  :root{
+    --ground:#EDEFEE; --panel:#FAFBFA; --ink:#14181D; --soft:#5A646B;
+    --rule:#C6CFD2; --live:#C87A00; --live-soft:#F6E6C8;
+    --bad:#B3261E; --bad-soft:#F8E4E1; --good:#2F7D32; --good-soft:#E3F1E4; --warn:#8A5A00; --warn-soft:#F6E6C8;
+    --annot:#B26B00; color-scheme:light;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{
+      --ground:#14181A; --panel:#1C2124; --ink:#E7ECEC; --soft:#98A3A8;
+      --rule:#394246; --live:#F0A63A; --live-soft:#3A2C12;
+      --bad:#E08C82; --bad-soft:#3A2320; --good:#6FBF73; --good-soft:#1F3321; --warn:#F0A63A; --warn-soft:#3A2C12;
+      --annot:#F0A63A; color-scheme:dark;
+    }
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--ground);color:var(--ink);padding:0 16px;font:400 15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  .wrap{max-width:1040px;margin:0 auto;padding:1.5rem 0 2.5rem}
+  h1{font:700 2rem/1.1 system-ui,sans-serif;margin:0 0 .4rem}
+  h2{font:700 1.05rem/1.2 system-ui,sans-serif;margin:0 0 .6rem}
+  .lede{max-width:70ch;color:var(--soft);margin:0 0 1rem}
+  .tabs{display:flex;flex-wrap:wrap;gap:.5rem;margin:0 0 1rem}
+  button{font:500 .95rem system-ui,sans-serif;cursor:pointer;background:var(--panel);color:var(--ink);border:1.5px solid var(--rule);border-radius:3px;padding:.45rem .9rem}
+  button:hover{border-color:var(--live)}
+  button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--live);outline-offset:2px}
+  button[aria-pressed="true"]{background:var(--live-soft);border-color:var(--live)}
+  .panel{display:none}
+  .panel.on{display:block}
+  .grid{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:14px}
+  @media (max-width:780px){.grid{grid-template-columns:1fr}}
+  .card{background:var(--panel);border:1.5px solid var(--rule);border-radius:3px;padding:.9rem 1rem;margin-bottom:14px}
+  .row{display:flex;flex-wrap:wrap;gap:.5rem .9rem;align-items:center;margin:0 0 .55rem}
+  label{font-size:.9rem;color:var(--soft)}
+  input[type=number],select{font:500 .95rem ui-monospace,Menlo,Consolas,monospace;color:var(--ink);background:var(--ground);border:1.5px solid var(--rule);border-radius:3px;padding:.25rem .4rem;width:6.2rem}
+  select{width:auto}
+  table{width:100%;border-collapse:collapse;font-size:.92rem}
+  th{font-size:.72rem;letter-spacing:.07em;text-transform:uppercase;text-align:left;color:var(--soft);border-bottom:1.5px solid var(--rule);padding:.3rem .3rem}
+  td{padding:.3rem .3rem;border-bottom:1px solid var(--rule);vertical-align:middle}
+  td.n,th.n{text-align:right;font-family:ui-monospace,Menlo,Consolas,monospace}
+  td .src{display:block;font-size:.74rem;color:var(--soft)}
+  .big{font:700 1.7rem/1 ui-monospace,Menlo,Consolas,monospace}
+  .kv{display:grid;grid-template-columns:auto 1fr;gap:.2rem .9rem;margin:.2rem 0 .6rem}
+  .kv span:nth-child(odd){color:var(--soft);font-size:.9rem}
+  .kv span:nth-child(even){font-family:ui-monospace,Menlo,Consolas,monospace;text-align:right}
+  .msg{border-radius:3px;padding:.65rem .8rem;margin:0 0 .7rem;border:1.5px solid var(--rule)}
+  .msg.good{background:var(--good-soft);border-color:var(--good)}
+  .msg.bad{background:var(--bad-soft);border-color:var(--bad)}
+  .msg.warn{background:var(--warn-soft);border-color:var(--live)}
+  .bar{position:relative;height:26px;background:var(--ground);border:1.5px solid var(--rule);border-radius:3px;margin:.4rem 0 .2rem;overflow:hidden}
+  .bar i{position:absolute;left:0;top:0;bottom:0;background:var(--good);opacity:.55}
+  .bar b{position:absolute;top:0;bottom:0;width:2px;background:var(--bad)}
+  .bar span{position:absolute;left:6px;top:3px;font:600 .8rem ui-monospace,Menlo,Consolas,monospace}
+  .note{font-size:.84rem;color:var(--soft);max-width:80ch;margin:.4rem 0 0}
+  .chk{display:flex;gap:.45rem;align-items:center;font-size:.9rem;color:var(--ink)}
+  ul.rules{list-style:none;margin:0;padding:0}
+  ul.rules li{padding:.35rem .5rem;border-left:4px solid var(--rule);margin:0 0 .4rem;background:var(--ground)}
+  ul.rules li.ok{border-left-color:var(--good)}
+  ul.rules li.no{border-left-color:var(--bad)}
+  ul.rules li small{display:block;color:var(--soft)}
+  body.embed{padding:6px 10px;overflow:hidden;height:100vh}
+  body.embed .lede,body.embed .note,body.embed h1{display:none}
+  body.embed.notabs .tabs{display:none}
+  body.embed .wrap{padding:0}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>Panel Bench</h1>
+<p class="lede">Three small checks you run on every panel. How hot the box gets, whether the 24 V supply can carry what you hung on it, and whether a tap conductor is big enough. Every number can be changed, and the ones that are assumptions say so.</p>
+<div class="tabs" role="group" aria-label="Panels">
+  <button type="button" id="tab-heat" data-p="heat" aria-pressed="true">1. Heat budget</button>
+  <button type="button" id="tab-budget" data-p="budget" aria-pressed="false">2. 24 V budget</button>
+  <button type="button" id="tab-tap" data-p="tap" aria-pressed="false">3. Tap rules</button>
+</div>
+
+<!-- ============ PANEL 1: HEAT ============ -->
+<section class="panel on" id="p-heat" aria-label="Heat budget">
+ <div class="grid">
+  <div>
+   <div class="card">
+    <h2>The box</h2>
+    <div class="row">
+     <label for="hw">Width, in</label><input type="number" id="hw" value="16" min="4" max="96" step="1">
+     <label for="hh">Height, in</label><input type="number" id="hh" value="14" min="4" max="96" step="1">
+     <label for="hd">Depth, in</label><input type="number" id="hd" value="8" min="3" max="48" step="1">
+    </div>
+    <div class="row">
+     <label for="hamb">Hottest room, &deg;C</label><input type="number" id="hamb" value="35" min="-20" max="70" step="1">
+     <label for="hmax">Limit inside, &deg;C</label><input type="number" id="hmax" value="50" min="10" max="80" step="1">
+    </div>
+    <p class="note">Sealed painted steel box on a wall. The area counts every face except the back. The limit inside is an assumption for this exercise: the real limit is the lowest rating of anything in the box, read from the data sheets.</p>
+   </div>
+   <div class="card">
+    <h2>What is inside, in watts of heat</h2>
+    <table aria-label="Heat sources">
+     <thead><tr><th>Item</th><th class="n">In box</th><th class="n">Watts each</th></tr></thead>
+     <tbody>
+      <tr><td>SITOP PSU100L 24 V / 2.5 A at full load<span class="src">Siemens, about 9 W power loss at rated output</span></td><td class="n"><input type="number" id="hq1" value="1" min="0" max="9" step="1"></td><td class="n"><input type="number" id="hw1" value="9" min="0" step="0.5"></td></tr>
+      <tr><td>CPU 1214C DC/DC/DC<span class="src">Siemens data sheet, power loss typ. 12 W</span></td><td class="n"><input type="number" id="hq2" value="1" min="0" max="9" step="1"></td><td class="n"><input type="number" id="hw2" value="12" min="0" step="0.5"></td></tr>
+      <tr><td>Relay or contactor coils, energized<span class="src">assumed 2.5 W each, look up yours</span></td><td class="n"><input type="number" id="hq3" value="2" min="0" max="30" step="1"></td><td class="n"><input type="number" id="hw3" value="2.5" min="0" step="0.5"></td></tr>
+      <tr><td>Small drive<span class="src">assumed 100 W of loss, use the drive's data sheet</span></td><td class="n"><input type="number" id="hq4" value="0" min="0" max="9" step="1"></td><td class="n"><input type="number" id="hw4" value="100" min="0" step="5"></td></tr>
+      <tr><td>Something else<span class="src">your own entry</span></td><td class="n"><input type="number" id="hq5" value="0" min="0" max="30" step="1"></td><td class="n"><input type="number" id="hw5" value="10" min="0" step="1"></td></tr>
+     </tbody>
+    </table>
+    <div class="row" style="margin-top:.6rem"><button type="button" id="hpre1">Control panel only</button><button type="button" id="hpre2">Add the drive</button></div>
+   </div>
+  </div>
+  <div>
+   <div class="msg" id="hbanner" role="status"></div>
+   <div class="card">
+    <h2>Sealed, no cooling</h2>
+    <div class="kv" id="hkv"></div>
+    <div class="bar" aria-hidden="true"><i id="hbarfill"></i><b id="hbarlim"></b><span id="hbartxt"></span></div>
+    <p class="note" id="hscale"></p>
+   </div>
+   <div class="card" id="hfix">
+    <h2>If it is too hot</h2>
+    <div class="kv" id="hkv2"></div>
+    <p class="note" id="hfixnote"></p>
+   </div>
+  </div>
+ </div>
+ <p class="note">Method: heat leaves a sealed box through its walls at Q = A &times; k &times; &Delta;T, with k = 5.5 W/m&sup2;K for painted sheet steel (Rittal's climate catalogue, citing the IEC method). Fan size V = 3.1 &times; heat to remove &divide; &Delta;T in m&sup3;/h (a vendor rule of thumb at sea level). A real design uses the maker's software and the effective area from the standard.</p>
+</section>
+
+<!-- ============ PANEL 2: 24 V BUDGET ============ -->
+<section class="panel" id="p-budget" aria-label="24 V budget">
+ <div class="grid">
+  <div class="card">
+   <h2>What hangs on the supply, worst case, all on at once</h2>
+   <div class="row">
+    <label for="bps">Supply</label>
+    <select id="bps"><option value="2.5">SITOP PSU100L 24 V / 2.5 A</option><option value="5">SITOP PSU100L 24 V / 5 A</option><option value="10">SITOP PSU100L 24 V / 10 A</option></select>
+   </div>
+   <table aria-label="Loads on the 24 V supply">
+    <thead><tr><th>Load</th><th class="n">Qty</th><th class="n">Amps each</th><th class="n">Total A</th></tr></thead>
+    <tbody>
+     <tr><td>CPU 1214C, CPU only<span class="src">data sheet, rated current consumption 500 mA</span></td><td class="n"><input type="number" id="bq1" value="1" min="0" max="9" step="1"></td><td class="n"><input type="number" id="ba1" value="0.5" min="0" step="0.01"></td><td class="n" id="bt1"></td></tr>
+     <tr><td>Inputs that are on<span class="src">data sheet, 4 mA nominal per input at 24 V</span></td><td class="n"><input type="number" id="bq2" value="5" min="0" max="14" step="1"></td><td class="n"><input type="number" id="ba2" value="0.004" min="0" step="0.001"></td><td class="n" id="bt2"></td></tr>
+     <tr><td>Relay or contactor coils<span class="src">assumed 40 mA, look up yours</span></td><td class="n"><input type="number" id="bq3" value="2" min="0" max="30" step="1"></td><td class="n"><input type="number" id="ba3" value="0.04" min="0" step="0.005"></td><td class="n" id="bt3"></td></tr>
+     <tr><td>Pilot lights<span class="src">assumed 20 mA each</span></td><td class="n"><input type="number" id="bq4" value="1" min="0" max="30" step="1"></td><td class="n"><input type="number" id="ba4" value="0.02" min="0" step="0.005"></td><td class="n" id="bt4"></td></tr>
+     <tr><td>Proximity sensors<span class="src">assumed 100 mA each, look up yours</span></td><td class="n"><input type="number" id="bq5" value="0" min="0" max="30" step="1"></td><td class="n"><input type="number" id="ba5" value="0.1" min="0" step="0.01"></td><td class="n" id="bt5"></td></tr>
+    </tbody>
+   </table>
+   <div class="row" style="margin-top:.6rem"><button type="button" id="bpre1">Lab 6.1 panel</button><button type="button" id="bpre2">Busy machine</button></div>
+  </div>
+  <div>
+   <div class="msg" id="bbanner" role="status"></div>
+   <div class="card">
+    <h2>Result</h2>
+    <div class="kv" id="bkv"></div>
+    <div class="bar" aria-hidden="true"><i id="bbarfill"></i><b id="bbarlim"></b><span id="bbartxt"></span></div>
+    <p class="note">The red mark is 75 percent of the rating. The margin is my habit and not a code rule: a supply run at its limit runs hot, and the next device somebody adds has nowhere to go.</p>
+   </div>
+   <div class="card">
+    <h2>Not in the sum</h2>
+    <p class="note" style="margin:0">The CPU data sheet lists 12 A of inrush at 28.8 V when it powers up, so check the supply and its protection against that, not only against the running current. The 4 mA per input is the figure from the S7-1200 family. Read the sheet for your own order number.</p>
+   </div>
+  </div>
+ </div>
+</section>
+
+<!-- ============ PANEL 3: TAP RULES ============ -->
+<section class="panel" id="p-tap" aria-label="Tap rules">
+ <div class="grid">
+  <div class="card">
+   <h2>The tap</h2>
+   <div class="row">
+    <label for="tf">Feeder protected by, A</label><input type="number" id="tf" value="100" min="15" max="1200" step="5">
+   </div>
+   <div class="row">
+    <label for="tl">Tap length, ft</label><input type="number" id="tl" value="8" min="1" max="100" step="1">
+    <label for="tw">Tap conductor</label>
+    <select id="tw"></select>
+   </div>
+   <div class="row">
+    <label for="td">Device the tap ends in, A</label><input type="number" id="td" value="15" min="1" max="600" step="1">
+    <label for="tc">Calculated load, A</label><input type="number" id="tc" value="10" min="0" max="600" step="1">
+   </div>
+   <div class="row">
+    <label class="chk"><input type="checkbox" id="tx"> The tap leaves the enclosure where it is made</label>
+   </div>
+   <div class="row">
+    <label class="chk"><input type="checkbox" id="tp" checked> Physically protected (raceway or equivalent)</label>
+   </div>
+   <p class="note">Copper conductor, 75 &deg;C column of the ampacity table, no bundling or ambient corrections. A real check uses all of the conductor rules and the adopted edition of the code.</p>
+  </div>
+  <div>
+   <div class="msg" id="tbanner" role="status"></div>
+   <div class="card">
+    <h2>10 foot tap rule, 240.21(B)(1)</h2>
+    <ul class="rules" id="r10"></ul>
+   </div>
+   <div class="card">
+    <h2>25 foot tap rule, 240.21(B)(2)</h2>
+    <ul class="rules" id="r25"></ul>
+   </div>
+  </div>
+ </div>
+ <p class="note">The ratios are the point: one tenth of the feeder's protection for a 10 foot tap that leaves the enclosure, one third for a 25 foot tap. Neither rule allows any size of wire. Summarized from trade-press explanations of 240.21(B), not from the code text. Read the rule in the edition your jurisdiction has adopted.</p>
+</section>
+</div>
+
+<script>
+(function(){
+"use strict";
+function $(id){return document.getElementById(id);}
+function num(id){var v=parseFloat($(id).value);return isFinite(v)?v:0;}
+function f(x,d){return (Math.round(x*Math.pow(10,d))/Math.pow(10,d)).toFixed(d);}
+function setMsg(el,cls,txt){el.className="msg "+cls;el.textContent=txt;}
+
+/* ---------- panel 1: heat ---------- */
+var K=5.5, IN=0.0254;
+function heat(){
+  var W=num("hw")*IN,H=num("hh")*IN,D=num("hd")*IN;
+  var A=W*H+2*W*D+2*H*D;
+  var P=0,i;for(i=1;i<=5;i++){P+=num("hq"+i)*num("hw"+i);}
+  var amb=num("hamb"),lim=num("hmax");
+  var kA=K*A, dT=kA>0?P/kA:0, Tin=amb+dT;
+  var rows=[["Surface area",f(A,2)+" m²"],["Heat inside",f(P,1)+" W"],["Wall sheds",f(kA,2)+" W per K"],["Rise over the room",f(dT,1)+" K"],["Inside temperature",f(Tin,1)+" °C"]];
+  var h="";rows.forEach(function(r){h+="<span>"+r[0]+"</span><span>"+r[1]+"</span>";});$("hkv").innerHTML=h;
+  var top=Math.max(Tin,lim)+10, bot=amb;
+  var span=top-bot; if(span<=0)span=1;
+  $("hbarfill").style.width=Math.max(0,Math.min(100,(Tin-bot)/span*100))+"%";
+  $("hbarfill").style.background=Tin>lim?"var(--bad)":"var(--good)";
+  $("hbarlim").style.left=Math.max(0,Math.min(100,(lim-bot)/span*100))+"%";
+  $("hbartxt").textContent=f(Tin,0)+" °C inside, limit "+f(lim,0)+" °C";
+  $("hscale").textContent="Bar runs from the room temperature ("+f(amb,0)+" °C) to "+f(top,0)+" °C. Red mark is the limit.";
+  var fix=$("hfix");
+  if(Tin<=lim){
+    setMsg($("hbanner"),"good","The sealed box holds "+f(Tin,1)+" °C against a limit of "+f(lim,0)+" °C. No cooling needed on these numbers, with "+f(lim-Tin,1)+" K to spare.");
+    fix.style.display="none";
+  } else {
+    fix.style.display="";
+    var allow=lim-amb;
+    if(allow<=0){
+      setMsg($("hbanner"),"bad","The limit inside is at or below the room temperature. Room air cannot cool this box. It needs a heat exchanger with a cold loop, an air conditioner, or a cooler place.");
+      $("hkv2").innerHTML="<span>Heat to remove</span><span>"+f(P,1)+" W</span>";
+      $("hfixnote").textContent="A sealed box with an air conditioner or a closed-loop heat exchanger keeps its rating. A fan with a filter does not.";
+    } else {
+      var passive=kA*allow, remove=P-passive;
+      var m3h=3.1*remove/allow, cfm=m3h*0.5886;
+      var areaNeed=P/(K*allow);
+      setMsg($("hbanner"),"bad","Too hot: "+f(Tin,1)+" °C inside against a limit of "+f(lim,0)+" °C. The walls can shed "+f(passive,1)+" W at the limit, and "+f(P,1)+" W is going in.");
+      $("hkv2").innerHTML="<span>Heat to remove</span><span>"+f(remove,1)+" W</span><span>Filter fan airflow</span><span>"+f(m3h,1)+" m³/h ("+f(cfm,1)+" cfm)</span><span>Or a box with area</span><span>"+f(areaNeed,2)+" m² ("+f(areaNeed/A,1)+" times this one)</span>";
+      $("hfixnote").textContent="A filter fan moves room air through the box, so it is no longer sealed, and a washdown or dusty room may rule it out. A heat exchanger or air conditioner keeps the box sealed and costs more.";
+    }
+  }
+}
+["hw","hh","hd","hamb","hmax","hq1","hq2","hq3","hq4","hq5","hw1","hw2","hw3","hw4","hw5"].forEach(function(id){$(id).addEventListener("input",heat);});
+$("hpre1").addEventListener("click",function(){$("hq4").value=0;heat();});
+$("hpre2").addEventListener("click",function(){$("hq4").value=1;heat();});
+
+/* ---------- panel 2: 24 V budget ---------- */
+function budget(){
+  var rating=parseFloat($("bps").value),tot=0,i;
+  for(i=1;i<=5;i++){var t=num("bq"+i)*num("ba"+i);tot+=t;$("bt"+i).textContent=f(t,3);}
+  var pct=rating>0?tot/rating*100:0;
+  var rows=[["Supply rating",f(rating,1)+" A ("+f(rating*24,0)+" W)"],["Worst-case load",f(tot,3)+" A"],["Share of rating",f(pct,0)+" %"],["Left over",f(rating-tot,3)+" A"]];
+  var h="";rows.forEach(function(r){h+="<span>"+r[0]+"</span><span>"+r[1]+"</span>";});$("bkv").innerHTML=h;
+  $("bbarfill").style.width=Math.min(100,pct)+"%";
+  $("bbarfill").style.background=pct>100?"var(--bad)":(pct>75?"var(--live)":"var(--good)");
+  $("bbarlim").style.left="75%";
+  $("bbartxt").textContent=f(pct,0)+" % of "+f(rating,1)+" A";
+  if(pct>100) setMsg($("bbanner"),"bad","Overloaded by "+f(tot-rating,3)+" A. The supply will current-limit or shut down when these loads are on together. Pick a larger supply or split the load.");
+  else if(pct>75) setMsg($("bbanner"),"warn","It fits, with "+f(rating-tot,3)+" A left. That is tight. A larger supply costs little compared with a panel that browns out when one more thing is added.");
+  else setMsg($("bbanner"),"good","Comfortable: "+f(pct,0)+" percent of the rating with all of it on at once.");
+}
+["bps","bq1","bq2","bq3","bq4","bq5","ba1","ba2","ba3","ba4","ba5"].forEach(function(id){$(id).addEventListener("input",budget);});
+function preset(v){var ids=["bq1","bq2","bq3","bq4","bq5"];v.forEach(function(x,i){$(ids[i]).value=x;});budget();}
+$("bpre1").addEventListener("click",function(){$("bps").value="2.5";preset([1,5,2,1,0]);});
+$("bpre2").addEventListener("click",function(){$("bps").value="2.5";preset([1,14,10,4,10]);});
+
+/* ---------- panel 3: taps ---------- */
+var WIRE=[["14 AWG",20],["12 AWG",25],["10 AWG",35],["8 AWG",50],["6 AWG",65],["4 AWG",85],["3 AWG",100],["2 AWG",115],["1 AWG",130],["1/0 AWG",150],["2/0 AWG",175],["3/0 AWG",200],["4/0 AWG",230]];
+(function(){var s=$("tw"),i;for(i=0;i<WIRE.length;i++){var o=document.createElement("option");o.value=i;o.textContent=WIRE[i][0]+" ("+WIRE[i][1]+" A)";s.appendChild(o);}s.value=0;})();
+function li(ok,text,sub){return '<li class="'+(ok?"ok":"no")+'">'+(ok?"Pass: ":"Fail: ")+text+(sub?"<small>"+sub+"</small>":"")+"</li>";}
+function tap(){
+  var F=num("tf"),L=num("tl"),amp=WIRE[parseInt($("tw").value,10)][1],dev=num("td"),load=num("tc");
+  var leaves=$("tx").checked, prot=$("tp").checked;
+  var tenth=F/10, third=F/3;
+  var a="",b="";
+  var ok10=true;
+  var c1=L<=10;ok10=ok10&&c1;a+=li(c1,"length "+f(L,0)+" ft against a 10 ft limit");
+  var c2=amp>=load&&amp>=dev;ok10=ok10&&c2;a+=li(c2,"ampacity "+amp+" A at least the load ("+f(load,0)+" A) and the device it ends in ("+f(dev,0)+" A)","(B)(1)(1)");
+  var c3=!leaves||amp>=tenth;ok10=ok10&&c3;a+=li(c3,leaves?("leaves the enclosure, so ampacity "+amp+" A at least one tenth of "+f(F,0)+" A = "+f(tenth,1)+" A"):"stays inside the enclosure where it is made, so the one tenth ratio does not apply",leaves?"(B)(1)(4), field installation":"");
+  var ok25=true;
+  var d1=L<=25;ok25=ok25&&d1;b+=li(d1,"length "+f(L,0)+" ft against a 25 ft limit");
+  var d2=amp>=third;ok25=ok25&&d2;b+=li(d2,"ampacity "+amp+" A at least one third of "+f(F,0)+" A = "+f(third,1)+" A","(B)(2)(1)");
+  var d3=dev<=amp;ok25=ok25&&d3;b+=li(d3,"ends in one device of "+f(dev,0)+" A that limits the load to the ampacity "+amp+" A","(B)(2)(2)");
+  var d4=prot;ok25=ok25&&d4;b+=li(d4,"physically protected","(B)(2)(3)");
+  $("r10").innerHTML=a;$("r25").innerHTML=b;
+  if(ok10||ok25){
+    var which=(ok10&&ok25)?"both the 10 foot and the 25 foot rule":(ok10?"the 10 foot rule":"the 25 foot rule");
+    setMsg($("tbanner"),"good","This tap meets "+which+" on these numbers.");
+  } else {
+    var need=Math.max(load,dev);
+    var tryAmp=null,i;
+    for(i=0;i<WIRE.length;i++){ if(WIRE[i][1]>=need && (L>10 || !leaves || WIRE[i][1]>=tenth) && (L<=10 || (WIRE[i][1]>=third && dev<=WIRE[i][1]))){tryAmp=WIRE[i];break;} }
+    if(L>25) setMsg($("tbanner"),"bad","At "+f(L,0)+" ft this is beyond both rules. Shorten the tap, or put a protective device at the tap point.");
+    else setMsg($("tbanner"),"bad","This tap does not meet either rule."+(tryAmp?" The smallest conductor in the table that would pass the ratios and the device check is "+tryAmp[0]+" ("+tryAmp[1]+" A).":" No conductor in the table passes with that device rating."));
+  }
+}
+["tf","tl","tw","td","tc","tx","tp"].forEach(function(id){$(id).addEventListener("input",tap);$(id).addEventListener("change",tap);});
+
+/* ---------- tabs and embedding ---------- */
+var nm=window.name||"", EMBED=nm.indexOf("embed")===0;
+var ROUTE=(nm.split(":")[1]||"")||(location.hash||"").replace("#","");
+var PANELS=["heat","budget","tap"];
+function setPanel(p){
+  if(PANELS.indexOf(p)<0)p="heat";
+  PANELS.forEach(function(x){
+    $("p-"+x).classList.toggle("on",x===p);
+    $("tab-"+x).setAttribute("aria-pressed",x===p?"true":"false");
+  });
+}
+Array.prototype.forEach.call(document.querySelectorAll(".tabs button"),function(b){
+  b.addEventListener("click",function(){setPanel(b.getAttribute("data-p"));});
+});
+window.addEventListener("hashchange",function(){if(!EMBED)setPanel((location.hash||"").replace("#",""));});
+if(EMBED){document.body.classList.add("embed");if(ROUTE)document.body.classList.add("notabs");}
+heat();budget();tap();setPanel(ROUTE);
+})();
+</script>
+</body>
+</html>

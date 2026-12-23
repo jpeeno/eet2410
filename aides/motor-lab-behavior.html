@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Motor Control — Expected Behavior</title>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+  :root{
+    --ground:#EDEFEE; --panel:#FAFBFA; --ink:#14181D; --soft:#5A646B;
+    --rule:#C6CFD2; --rule-soft:#DFE5E6;
+    --live:#C87A00; --live-soft:#F6E6C8; --dead:#98A2A8;
+    --fault:#8A2A22; --fault-soft:#F2E3E0;
+    --shadow:0 1px 0 rgba(20,24,29,.05), 0 8px 24px -18px rgba(20,24,29,.5);
+  }
+  @media (prefers-color-scheme: dark){
+    :root:not([data-theme="light"]){
+      --ground:#14181A; --panel:#1C2124; --ink:#E7ECEC; --soft:#98A3A8;
+      --rule:#394246; --rule-soft:#2A3134;
+      --live:#F0A63A; --live-soft:#3A2C12; --dead:#5C666B;
+      --fault:#E08C82; --fault-soft:#3A2320;
+      --shadow:0 1px 0 rgba(0,0,0,.3), 0 8px 24px -18px #000;
+    }
+  }
+  :root[data-theme="dark"]{
+    --ground:#14181A; --panel:#1C2124; --ink:#E7ECEC; --soft:#98A3A8;
+    --rule:#394246; --rule-soft:#2A3134;
+    --live:#F0A63A; --live-soft:#3A2C12; --dead:#5C666B;
+    --fault:#E08C82; --fault-soft:#3A2320;
+    --shadow:0 1px 0 rgba(0,0,0,.3), 0 8px 24px -18px #000;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--ground);color:var(--ink);
+       font-family:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+       font-size:16px;line-height:1.6;-webkit-font-smoothing:antialiased;
+       -webkit-text-size-adjust:100%;text-size-adjust:100%}
+  .wrap{max-width:960px;margin:0 auto;padding:2.5rem 1.25rem 5rem}
+  .eyebrow{font-family:"Barlow Semi Condensed",sans-serif;font-weight:600;
+           text-transform:uppercase;letter-spacing:.14em;font-size:.8rem;color:var(--soft);margin:0 0 .4rem}
+  h1{font-family:"Barlow Semi Condensed",sans-serif;font-weight:700;font-size:2.7rem;
+     line-height:1.05;margin:0 0 .6rem;letter-spacing:-.01em;text-wrap:balance}
+  .lede{max-width:64ch;color:var(--soft);margin:0 0 2.25rem}
+  .station{background:var(--panel);border:1px solid var(--rule);border-radius:4px;
+           box-shadow:var(--shadow);margin:0 0 1.75rem;overflow:hidden}
+  .station > header{display:flex;align-items:baseline;gap:.9rem;padding:1rem 1.35rem;
+                    border-bottom:1px solid var(--rule-soft);flex-wrap:wrap}
+  .num{font-family:"IBM Plex Mono",monospace;font-size:.85rem;font-weight:600;color:var(--live);
+       letter-spacing:.06em}
+  .station h2{font-family:"Barlow Semi Condensed",sans-serif;font-weight:600;font-size:1.5rem;
+              margin:0;letter-spacing:.01em}
+  .station .sub{margin-left:auto;font-size:.85rem;color:var(--soft);text-align:right}
+  .body{padding:1.6rem 1.35rem}
+  .plate{display:flex;flex-wrap:wrap;gap:2.25rem;align-items:flex-start}
+  .grp{display:flex;flex-direction:column;gap:.7rem;align-items:flex-start}
+  .grp > span{font-family:"Barlow Semi Condensed",sans-serif;font-weight:600;font-size:.74rem;
+              letter-spacing:.11em;text-transform:uppercase;color:var(--soft)}
+  .grp .row{display:flex;gap:.6rem;flex-wrap:wrap}
+  .grp .note{font-size:.78rem;color:var(--soft);max-width:11rem;margin-top:.15rem}
+  .circle{width:4.6rem;height:4.6rem;border-radius:50%;border:2px solid var(--rule);
+          background:var(--panel);color:var(--ink);display:flex;align-items:center;justify-content:center;
+          text-align:center;font-family:"Barlow Semi Condensed",sans-serif;font-weight:700;font-size:.82rem;
+          letter-spacing:.02em;line-height:1.1;padding:.3rem;cursor:pointer;user-select:none;
+          transition:background .12s,border-color .12s,opacity .12s;flex:none;touch-action:none}
+  .circle:hover:not(:disabled){border-color:var(--live)}
+  .circle:focus-visible{outline:2px solid var(--live);outline-offset:2px}
+  .circle.on{background:var(--live-soft);border-color:var(--live)}
+  .circle:disabled{opacity:.35;cursor:not-allowed}
+  .circle.stop{width:5.4rem;height:5.4rem;background:var(--ink);color:var(--panel);border-color:var(--ink);
+               font-size:.95rem}
+  .circle.stop:hover:not(:disabled){border-color:var(--fault);background:var(--fault)}
+  .lamp{width:5.6rem;height:5.6rem;border-radius:50%;border:2px solid var(--rule);background:var(--panel);
+        display:flex;align-items:center;justify-content:center;text-align:center;
+        font-family:"Barlow Semi Condensed",sans-serif;font-weight:700;font-size:.85rem;
+        text-transform:uppercase;letter-spacing:.03em;transition:background .1s,border-color .1s;flex:none}
+  .lamp.lit{background:var(--live-soft);border-color:var(--live)}
+  .verdict{margin:1.4rem 0 0;padding:.85rem 1rem;border-left:3px solid var(--rule);
+           background:var(--ground);border-radius:0 3px 3px 0;font-size:.95rem;min-height:1.4rem}
+  .verdict.good{border-left-color:var(--live)}
+  .verdict.open{border-left-color:var(--soft);font-style:italic}
+  .callout{background:var(--ground);border:1px solid var(--rule);border-radius:6px;
+           padding:1rem 1.15rem;margin:0 0 1.35rem}
+  .callout.flag{border-color:var(--live);background:var(--live-soft)}
+  .callout h3{font-family:"Barlow Semi Condensed",sans-serif;font-size:.78rem;letter-spacing:.09em;
+              text-transform:uppercase;font-weight:700;color:var(--soft);margin:0 0 .55rem}
+  .callout.flag h3{color:var(--ink)}
+  .callout p{margin:0 0 .7rem;font-size:.95rem}
+  .callout p:last-child{margin-bottom:0}
+  .callout code{font-family:"IBM Plex Mono",monospace;font-size:.88em;background:var(--rule-soft);
+                padding:.05em .3em;border-radius:3px}
+  .callout.flag code{background:rgba(20,24,29,.08)}
+  footer{margin-top:2.5rem;padding-top:1.25rem;border-top:1px solid var(--rule);
+         font-size:.85rem;color:var(--soft);max-width:70ch}
+  footer p{margin:.5rem 0}
+  @media (max-width:640px){ h1{font-size:2.1rem} .plate{gap:1.5rem} .circle{width:4.1rem;height:4.1rem;font-size:.74rem} .lamp{width:5rem;height:5rem} }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <p class="eyebrow">EET 2410 &middot; Mechatronics I &middot; Lab 6.1 aide</p>
+  <h1>Motor Control — Expected Behavior</h1>
+  <p class="lede">This is the machine Lab 6.1's circuit is supposed to produce: two Start buttons, two Jog
+    buttons (press and hold), a Stop button, and two direction lamps. Test your own logic's behavior
+    against this before you assume an instruction is broken. One interaction is deliberately switched off
+    here on purpose &mdash; see the flagged note below &mdash; because it's the specific design decision
+    this lab asks <em>you</em> to make and defend, not something with one right answer.</p>
+
+  <div class="station">
+    <header>
+      <span class="num">01</span>
+      <h2>The panel</h2>
+      <span class="sub">Forward / Reverse, with interlock</span>
+    </header>
+    <div class="body">
+
+      <div class="plate">
+        <div class="grp">
+          <span>Forward</span>
+          <div class="row">
+            <button id="b-startfwd" class="circle" type="button">Start&nbsp;Fwd</button>
+            <button id="b-jogfwd" class="circle" type="button">Jog&nbsp;Fwd</button>
+          </div>
+          <span class="note">Jog is hold-to-run: press and hold, release to stop.</span>
+        </div>
+        <div class="grp">
+          <span>Reverse</span>
+          <div class="row">
+            <button id="b-startrev" class="circle" type="button">Start&nbsp;Rev</button>
+            <button id="b-jogrev" class="circle" type="button">Jog&nbsp;Rev</button>
+          </div>
+          <span class="note">Jog is hold-to-run: press and hold, release to stop.</span>
+        </div>
+        <div class="grp">
+          <span>Safety</span>
+          <div class="row">
+            <button id="b-stop" class="circle stop" type="button">Stop</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="plate" style="margin-top:1.6rem">
+        <div class="grp">
+          <span>Motor</span>
+          <div class="row">
+            <div id="lamp-fwd" class="lamp">Forward</div>
+            <div id="lamp-rev" class="lamp">Reverse</div>
+          </div>
+        </div>
+      </div>
+
+      <p id="verdict" class="verdict"></p>
+    </div>
+  </div>
+
+  <div class="callout flag">
+    <h3>Read this before you assume the Jog buttons are broken</h3>
+    <p>Once a direction is sealed in from Start, its own Jog button goes dead — that's deliberate, not a
+      bug in this panel. What should happen if you jog the <em>same</em> direction that's already sealed
+      in running is the open design question Lab 6.1's Jog hint leaves for you to decide and defend.
+      There are several defensible answers, and this panel isn't going to hand you one by demonstrating
+      it. Build your own logic, decide what it should do in that exact situation, and be ready to explain
+      why &mdash; that's what's graded, not whether it matches this panel.</p>
+  </div>
+
+  <div class="callout">
+    <h3>The rule this panel is built from</h3>
+    <p><code>Start Fwd</code> seals Forward in — press once, it keeps running. <code>Start Rev</code> does
+      the same for Reverse. The two directions interlock: you can't start (or jog) one direction while the
+      other is sealed in running. Change direction by pressing <code>Stop</code> first, then the other
+      Start button &mdash; there's no direct bump from one direction straight to the other.</p>
+    <p><code>Jog Fwd</code> and <code>Jog Rev</code> only do anything when the motor is off: hold one down
+      and the corresponding lamp lights for as long as you hold it, nothing more. Let go and it drops
+      immediately &mdash; nothing about a jog press is remembered. That's the whole contrast this lab is
+      built around: Start <em>latches</em>, Jog doesn't.</p>
+  </div>
+
+  <div class="callout">
+    <h3>Why Stop is wired NC, but reads as a plain contact in your logic</h3>
+    <p>The physical Stop pushbutton is wired normally closed, so a cut wire or a dead button reads the
+      same as someone pressing Stop &mdash; the motor de-energizes instead of running forever with no way
+      to shut it off. But the ladder instruction you use to test "Stop is not pressed" is a plain contact,
+      not an NC instruction: on an NC-wired input, the bit is already true when nobody's touching the
+      button, so a normal contact reading that bit true means "not pressed." The instruction symbol
+      describes what you want the rung to do, not how the button happens to be wired &mdash; the same
+      distinction the TIA Portal getting-started guide walks through on a throwaway contact before you
+      have to get it right here.</p>
+  </div>
+
+  <footer>
+    <p>Reference behavior for EET 2410 Session 9 (One-Shots and Motor Control), Lab 6.1, Motor Control:
+      Forward/Reverse with Interlocking and Jog. Shows required behavior only &mdash; the jog-while-running
+      case is intentionally not modeled. Adapted from the relay circuits in Lab 2.1 and Lab 2.2; no
+      external source material.</p>
+  </footer>
+</div>
+
+<script>
+(function(){
+  var $ = function(id){ return document.getElementById(id); };
+
+  var st = { runFwd:false, runRev:false, jogFwd:false, jogRev:false };
+
+  function paint(){
+    var blockFwd = st.runRev;                 // interlock: Reverse sealed, Forward can't start or jog
+    var blockRev = st.runFwd;                 // interlock: Forward sealed, Reverse can't start or jog
+    var jogFwdDead = blockFwd || st.runFwd;    // interlocked OR the open "already running" case
+    var jogRevDead = blockRev || st.runRev;
+
+    $("b-startfwd").disabled = blockFwd;
+    $("b-startrev").disabled = blockRev;
+    $("b-jogfwd").disabled = jogFwdDead;
+    $("b-jogrev").disabled = jogRevDead;
+
+    var fwdOn = st.runFwd || (st.jogFwd && !blockFwd && !st.runFwd);
+    var revOn = st.runRev || (st.jogRev && !blockRev && !st.runRev);
+    $("lamp-fwd").classList.toggle("lit", fwdOn);
+    $("lamp-rev").classList.toggle("lit", revOn);
+
+    var v = $("verdict");
+    if(st.runFwd){
+      v.textContent = "Running Forward — sealed in from Start. Jog Fwd is dark while sealed in (see the flagged note above). Press Stop, then Start Rev, to change direction.";
+      v.className = "verdict good";
+    } else if(st.runRev){
+      v.textContent = "Running Reverse — sealed in from Start. Jog Rev is dark while sealed in (see the flagged note above). Press Stop, then Start Fwd, to change direction.";
+      v.className = "verdict good";
+    } else if(st.jogFwd){
+      v.textContent = "Jogging Forward — release to stop. Nothing is remembered once you let go.";
+      v.className = "verdict good";
+    } else if(st.jogRev){
+      v.textContent = "Jogging Reverse — release to stop. Nothing is remembered once you let go.";
+      v.className = "verdict good";
+    } else {
+      v.textContent = "Idle. Press a Start button to run, or hold a Jog button to jog.";
+      v.className = "verdict";
+    }
+  }
+
+  $("b-startfwd").addEventListener("click", function(){
+    if($("b-startfwd").disabled) return;
+    st.runFwd = true; st.runRev = false;
+    paint();
+  });
+  $("b-startrev").addEventListener("click", function(){
+    if($("b-startrev").disabled) return;
+    st.runRev = true; st.runFwd = false;
+    paint();
+  });
+  $("b-stop").addEventListener("click", function(){
+    st.runFwd = false; st.runRev = false;
+    paint();
+  });
+
+  function bindJog(btnId, key){
+    var btn = $(btnId);
+    var down = function(e){ if(btn.disabled) return; e.preventDefault(); st[key] = true; paint(); };
+    var up = function(){ if(!st[key]) return; st[key] = false; paint(); };
+    btn.addEventListener("mousedown", down);
+    btn.addEventListener("touchstart", down, {passive:false});
+    btn.addEventListener("mouseup", up);
+    btn.addEventListener("mouseleave", up);
+    btn.addEventListener("touchend", up);
+    btn.addEventListener("touchcancel", up);
+  }
+  bindJog("b-jogfwd", "jogFwd");
+  bindJog("b-jogrev", "jogRev");
+
+  paint();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scaling Calculator</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  /* Layout: one bench, three panels selected by tab. Panel 1 follows one signal through both platforms,
+     panel 2 lets a wire break in a running tank, panel 3 shows what a math box really returns. */
+  :root{
+    --ground:#EDEFEE; --panel:#FAFBFA; --ink:#14181D; --soft:#5A646B;
+    --rule:#C6CFD2; --rule-soft:#DFE5E6;
+    --live:#C87A00; --live-soft:#F6E6C8;
+    --fault:#B3261E; --fault-soft:#F8E4E1; --good:#2F7D32; --good-soft:#E3F1E4;
+    --ab:#C8102E; --ab-wash:#FDF2F3; --sie:#007C7C; --sie-wash:#EFF8F8;
+    --liquid:#3F66A0; --liquid-soft:#DCE6F4;
+    color-scheme:light;
+  }
+  @media (prefers-color-scheme: dark){
+    :root:not([data-theme="light"]){
+      --ground:#14181A; --panel:#1C2124; --ink:#E7ECEC; --soft:#98A3A8;
+      --rule:#394246; --rule-soft:#2A3134;
+      --live:#F0A63A; --live-soft:#3A2C12;
+      --fault:#E08C82; --fault-soft:#3A2320; --good:#6FBF73; --good-soft:#1F3321;
+      --ab:#E5586C; --ab-wash:#3A1F23; --sie:#3DB3B3; --sie-wash:#173133;
+      --liquid:#7FA3DB; --liquid-soft:#1F2E45;
+      color-scheme:dark;
+    }
+  }
+  :root[data-theme="dark"]{
+    --ground:#14181A; --panel:#1C2124; --ink:#E7ECEC; --soft:#98A3A8;
+    --rule:#394246; --rule-soft:#2A3134;
+    --live:#F0A63A; --live-soft:#3A2C12;
+    --fault:#E08C82; --fault-soft:#3A2320; --good:#6FBF73; --good-soft:#1F3321;
+    --ab:#E5586C; --ab-wash:#3A1F23; --sie:#3DB3B3; --sie-wash:#173133;
+    --liquid:#7FA3DB; --liquid-soft:#1F2E45;
+    color-scheme:dark;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--ground);color:var(--ink);padding-inline:16px;
+       font:400 15px/1.55 "IBM Plex Sans",system-ui,-apple-system,sans-serif}
+  .wrap{max-width:1040px;margin:0 auto;padding-block:1.75rem 3rem}
+  .eyebrow{font:600 .8rem "Barlow Semi Condensed",system-ui,sans-serif;letter-spacing:.14em;text-transform:uppercase;color:var(--soft);margin:0 0 .35rem}
+  h1{font:700 2.4rem/1.05 "Barlow Semi Condensed",system-ui,sans-serif;margin:0 0 .6rem;text-wrap:balance}
+  h2{font:600 1.3rem/1.15 "Barlow Semi Condensed",system-ui,sans-serif;margin:0;text-wrap:balance}
+  h3{font:600 .8rem "Barlow Semi Condensed",system-ui,sans-serif;letter-spacing:.12em;text-transform:uppercase;color:var(--soft);margin:0 0 .5rem}
+  .lede{max-width:66ch;color:var(--soft);margin:0 0 1.4rem}
+  .tabs{display:flex;flex-wrap:wrap;gap:.5rem;margin:0 0 1rem}
+  button{font:500 .95rem "IBM Plex Sans",system-ui,sans-serif;cursor:pointer;background:var(--panel);color:var(--ink);
+         border:1.5px solid var(--rule);border-radius:3px;padding:.5rem .95rem}
+  button:hover{border-color:var(--live)}
+  button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--live);outline-offset:2px}
+  button[aria-selected="true"],button.on{background:var(--live-soft);border-color:var(--live)}
+  .panel{background:var(--panel);border:1.5px solid var(--rule);border-radius:3px;padding:1.1rem}
+  .grid{display:grid;grid-template-columns:minmax(0,300px) minmax(0,1fr);gap:1rem}
+  @media (max-width:760px){.grid{grid-template-columns:minmax(0,1fr)}}
+  .stack{display:flex;flex-direction:column;gap:1rem;min-width:0}
+  label{display:flex;flex-direction:column;gap:.2rem;font-size:.85rem;color:var(--soft);margin-bottom:.7rem}
+  input[type=number],select{font:500 1rem "IBM Plex Mono",ui-monospace,monospace;background:var(--ground);color:var(--ink);border:1.5px solid var(--rule);border-radius:3px;padding:.4rem .5rem;width:100%}
+  input[type=range]{width:100%;accent-color:var(--live)}
+  .row2{display:grid;grid-template-columns:1fr 1fr;gap:.6rem}
+  .chain{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:.6rem}
+  .cell{border:1.5px solid var(--rule);border-radius:3px;padding:.6rem .7rem;background:var(--ground);min-width:0}
+  .cell small{display:block;color:var(--soft);font-size:.75rem;letter-spacing:.04em}
+  .cell b{display:block;font:600 1.35rem "IBM Plex Mono",ui-monospace,monospace;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+  .sie{border-color:var(--sie);background:var(--sie-wash)} .ab{border-color:var(--ab);background:var(--ab-wash)}
+  .bad{color:var(--fault)} .ok{color:var(--good)}
+  .tag{display:inline-block;font:600 .7rem "Barlow Semi Condensed",sans-serif;letter-spacing:.1em;text-transform:uppercase;border:1.5px solid currentColor;border-radius:3px;padding:.05rem .4rem}
+  .tag.s{color:var(--sie)} .tag.a{color:var(--ab)}
+  pre{font:500 .85rem/1.5 "IBM Plex Mono",ui-monospace,monospace;background:var(--ground);border:1.5px solid var(--rule);border-radius:3px;padding:.6rem .7rem;margin:0;overflow-x:auto}
+  .note{color:var(--soft);font-size:.85rem;margin:.6rem 0 0;max-width:70ch}
+  .btns{display:flex;flex-wrap:wrap;gap:.5rem;margin-bottom:.8rem}
+  .tank{position:relative;height:210px;width:120px;border:2px solid var(--ink);border-top:none;border-radius:0 0 6px 6px;background:var(--ground);overflow:hidden;flex:none}
+  .tank .fill{position:absolute;left:0;right:0;bottom:0;background:var(--liquid-soft);border-top:3px solid var(--liquid)}
+  .sim{display:flex;gap:1.2rem;flex-wrap:wrap;align-items:flex-end}
+  .lamp{display:inline-block;width:.8rem;height:.8rem;border-radius:50%;border:1.5px solid var(--ink);margin-right:.35rem;vertical-align:-1px}
+  .lamp.on{background:var(--good)} .lamp.alarm{background:var(--fault)}
+  .out{font:600 1.6rem "IBM Plex Mono",monospace}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <p class="eyebrow">EET 2410 &middot; Session 13 &middot; Aide A12</p>
+  <h1>Scaling Calculator</h1>
+  <p class="lede">Follow one 4-20 mA signal from the loop to a number an operator can read, on both platforms. Then pull the wire on a running tank, and check what a math box really returns.</p>
+  <div class="tabs" role="tablist">
+    <button role="tab" id="t1" aria-selected="true" aria-controls="p1">1. Scale a signal</button>
+    <button role="tab" id="t2" aria-selected="false" aria-controls="p2">2. Break it</button>
+    <button role="tab" id="t3" aria-selected="false" aria-controls="p3">3. Math box</button>
+  </div>
+
+  <section id="p1" role="tabpanel" aria-labelledby="t1">
+    <div class="grid">
+      <div class="panel">
+        <h3>The loop</h3>
+        <label for="ma">Loop current: <span id="maOut" style="color:var(--ink);font-family:'IBM Plex Mono',monospace">12.00 mA</span>
+          <input type="range" id="ma" min="0" max="24" step="0.01" value="12"></label>
+        <div class="btns">
+          <button type="button" data-ma="0">Wire pulled (0 mA)</button>
+          <button type="button" data-ma="4">4 mA</button>
+          <button type="button" data-ma="12">12 mA</button>
+          <button type="button" data-ma="20">20 mA</button>
+          <button type="button" data-ma="24">24 mA</button>
+        </div>
+        <h3>The measurement</h3>
+        <div class="row2">
+          <label for="eumin">At 4 mA<input type="number" id="eumin" value="100"></label>
+          <label for="eumax">At 20 mA<input type="number" id="eumax" value="1000"></label>
+        </div>
+        <label for="unit">Unit<select id="unit"><option>L</option><option>psi</option><option>deg C</option><option>in</option></select></label>
+        <label style="flex-direction:row;align-items:center;gap:.5rem"><input type="checkbox" id="lim"> SCL limiting on (Allen-Bradley)</label>
+        <label style="flex-direction:row;align-items:center;gap:.5rem"><input type="checkbox" id="chk"> Range check on the raw count</label>
+      </div>
+      <div class="stack">
+        <div class="panel">
+          <h3><span class="tag s">Siemens</span> &nbsp;NORM_X, then SCALE_X</h3>
+          <div class="chain">
+            <div class="cell sie"><small>Raw count (%IW)</small><b id="sRaw">-</b></div>
+            <div class="cell sie"><small>NORM_X, 0.0 to 1.0</small><b id="sNorm">-</b></div>
+            <div class="cell sie"><small>SCALE_X out</small><b id="sOut">-</b></div>
+            <div class="cell sie"><small>SCALE_X ENO</small><b id="sEno">-</b></div>
+          </div>
+          <p class="note" id="sNote"></p>
+        </div>
+        <div class="panel">
+          <h3><span class="tag a">Allen-Bradley</span> &nbsp;SCL or CPT</h3>
+          <div class="chain">
+            <div class="cell ab"><small>Raw (0 to 16,383 module)</small><b id="aRaw">-</b></div>
+            <div class="cell ab"><small>CPT, no limit</small><b id="aCpt">-</b></div>
+            <div class="cell ab"><small>SCL result</small><b id="aScl">-</b></div>
+          </div>
+          <pre id="expr"></pre>
+        </div>
+        <div class="panel">
+          <h3>What the operator sees</h3>
+          <div class="out" id="disp">-</div>
+          <p class="note" id="dispNote"></p>
+        </div>
+      </div>
+    </div>
+    <p class="note">Siemens counts follow the nominal range 0 to 27,648, with overshoot to 32,511 and an underflow or overflow value beyond it. The exact value a module reports for a broken wire depends on the module and its diagnostic settings, so check its manual. The Allen-Bradley raw range is the 0 to 16,383 of the text's "Scaled for PID" example, and its out-of-range behavior also depends on the module.</p>
+  </section>
+
+  <section id="p2" role="tabpanel" aria-labelledby="t2" hidden>
+    <div class="grid">
+      <div class="panel">
+        <h3>The controller</h3>
+        <p class="note" style="margin-top:0">Fill valve opens when the displayed level falls below 200 L and closes at 800 L. The process draws the tank down all the time. The tank overflows at 1,000 L.</p>
+        <label style="flex-direction:row;align-items:center;gap:.5rem"><input type="checkbox" id="chk2"> Range check on the raw count</label>
+        <div class="btns">
+          <button type="button" id="pull">Pull the wire</button>
+          <button type="button" id="restore">Restore the wire</button>
+          <button type="button" id="reset2">Reset tank</button>
+        </div>
+        <p class="note">Try it twice: pull the wire with the check off, then reset and pull it with the check on.</p>
+      </div>
+      <div class="panel">
+        <div class="sim">
+          <div class="tank" aria-label="Tank"><div class="fill" id="fill"></div></div>
+          <div style="min-width:0;flex:1">
+            <div class="cell"><small>True level</small><b id="trueLvl">-</b></div><div style="height:.5rem"></div>
+            <div class="cell"><small>Loop current</small><b id="loopMa">-</b></div><div style="height:.5rem"></div>
+            <div class="cell"><small>Controller sees</small><b id="seen">-</b></div>
+            <p style="margin:.7rem 0 0"><span class="lamp" id="lvalve"></span>Fill valve &nbsp; <span class="lamp" id="lfault"></span>Sensor fault</p>
+          </div>
+        </div>
+        <p class="note" id="simNote" style="font-size:.95rem;color:var(--ink)"></p>
+      </div>
+    </div>
+  </section>
+
+  <section id="p3" role="tabpanel" aria-labelledby="t3" hidden>
+    <div class="grid">
+      <div class="panel">
+        <h3>The box</h3>
+        <div class="row2">
+          <label for="mA">IN1<input type="number" id="mA" value="27648"></label>
+          <label for="mB">IN2<input type="number" id="mB" value="900"></label>
+        </div>
+        <div class="row2">
+          <label for="mOp">Operation<select id="mOp"><option>ADD</option><option>SUB</option><option selected>MUL</option><option>DIV</option><option>MOD</option></select></label>
+          <label for="mTy">Data type<select id="mTy"><option selected>INT</option><option>DINT</option><option>REAL</option></select></label>
+        </div>
+        <h3>Quick cases</h3>
+        <div class="btns">
+          <button type="button" data-case="ovf">INT overflow</button>
+          <button type="button" data-case="trunc">Integer divide</button>
+          <button type="button" data-case="zero">Divide by zero</button>
+          <button type="button" data-case="mod">17 MOD 5</button>
+        </div>
+        <button type="button" id="cents">Add 0.01 a hundred times (REAL)</button>
+      </div>
+      <div class="stack">
+        <div class="panel">
+          <div class="chain">
+            <div class="cell"><small>Exact answer</small><b id="mExact">-</b></div>
+            <div class="cell sie"><small>What the box returns</small><b id="mGot">-</b></div>
+            <div class="cell"><small>Flag</small><b id="mFlag">-</b></div>
+          </div>
+          <p class="note" id="mNote"></p>
+        </div>
+        <div class="panel" id="centsBox" hidden>
+          <h3>REAL running total</h3>
+          <pre id="centsOut"></pre>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script>
+(function(){
+  var $=function(i){return document.getElementById(i)};
+  function fmt(n,d){if(!isFinite(n))return String(n);return n.toLocaleString("en-US",{minimumFractionDigits:d||0,maximumFractionDigits:d||0})}
+  /* tabs */
+  var tabs=["t1","t2","t3"],panes=["p1","p2","p3"];
+  tabs.forEach(function(t,i){$(t).addEventListener("click",function(){
+    tabs.forEach(function(x,j){$(x).setAttribute("aria-selected",j===i?"true":"false");$(panes[j]).hidden=j!==i});
+    try{history.replaceState(null,"","#"+["scale","break","math"][i])}catch(e){}
+  })});
+  var h=(location.hash||"").slice(1),idx=["scale","break","math"].indexOf(h);if(idx>0)$(tabs[idx]).click();
+
+  /* shared scaling */
+  function rawSie(mA){if(mA<1.185)return -32768;if(mA>22.81)return 32767;return Math.round((mA-4)/16*27648)}
+  var LO=-346,HI=28512;
+  function sieChain(raw,mn,mx){
+    var norm=raw/27648,ok=norm>=0&&norm<=1,c=Math.min(1,Math.max(0,norm));
+    return {norm:norm,eno:ok,out:c*(mx-mn)+mn};
+  }
+
+  /* panel 1 */
+  function p1(){
+    var mA=+$("ma").value,mn=+$("eumin").value,mx=+$("eumax").value,u=$("unit").value;
+    $("maOut").textContent=mA.toFixed(2)+" mA";
+    var raw=rawSie(mA),s=sieChain(raw,mn,mx);
+    $("sRaw").textContent=fmt(raw);$("sNorm").textContent=s.norm.toFixed(4);
+    $("sOut").textContent=fmt(s.out,1)+" "+u;
+    $("sEno").textContent=s.eno?"TRUE":"FALSE";$("sEno").className=s.eno?"ok":"bad";
+    $("sNote").textContent=s.eno?"The fraction is inside 0.0 to 1.0, so SCALE_X maps it straight onto the range.":"NORM_X passed a fraction outside 0.0 to 1.0. As I read the help, SCALE_X clamps to the range and sets ENO false. Verify on the bench.";
+    var araw=Math.round((mA-4)/16*16383),cpt=(araw)*(mx-mn)/16383+mn,scl=cpt;
+    if($("lim").checked)scl=Math.min(mx,Math.max(mn,cpt));
+    $("aRaw").textContent=fmt(araw);$("aCpt").textContent=fmt(cpt,1)+" "+u;$("aScl").textContent=fmt(scl,1)+" "+u;
+    $("expr").textContent="CPT = (Raw - 0) * ("+mx+" - "+mn+") / (16383 - 0) + "+mn+"\n      = ("+araw+" * "+(mx-mn)+") / 16383 + "+mn;
+    var fault=(raw<LO||raw>HI);
+    if($("chk").checked&&fault){$("disp").innerHTML='<span class="bad">SENSOR FAULT</span> (raw '+fmt(raw)+')';
+      $("dispNote").textContent="The raw count is outside "+fmt(LO)+" to "+fmt(HI)+" (about 3.8 to 20.5 mA). The scaled value is not trusted.";}
+    else{$("disp").textContent=fmt(s.out,1)+" "+u;
+      $("dispNote").textContent=fault?"No range check, so the display shows "+fmt(s.out,1)+" "+u+" for a signal that means nothing.":(mA<4.0001&&mA>3.99?"An empty tank reads 4 mA: a healthy loop with the lowest value.":"Healthy loop, valid reading.");}
+  }
+  ["ma","eumin","eumax","unit","lim","chk"].forEach(function(i){$(i).addEventListener("input",p1);$(i).addEventListener("change",p1)});
+  Array.prototype.forEach.call(document.querySelectorAll("[data-ma]"),function(b){b.addEventListener("click",function(){$("ma").value=b.getAttribute("data-ma");p1()})});
+  p1();
+
+  /* panel 2 */
+  var lvl,valve,pulled,lastGood,timer;
+  function reset2(){lvl=300;valve=false;pulled=false;lastGood=300;$("simNote").textContent=""}
+  function tick(){
+    var dt=0.5; /* 0.1 s of wall clock is 0.5 s of process time */
+    var mA=pulled?0:4+16*(lvl-100)/900;
+    var raw=rawSie(mA),s=sieChain(raw,100,1000),fault=$("chk2").checked&&(raw<LO||raw>HI);
+    var seen=fault?lastGood:s.out; if(!fault&&!(raw<LO||raw>HI))lastGood=s.out;
+    if(fault){valve=false}else{if(seen<200)valve=true;else if(seen>=800)valve=false}
+    lvl+=((valve?30:0)-6)*dt; if(lvl<100)lvl=100;
+    var over=lvl>=1000; if(over){lvl=1000}
+    $("fill").style.height=Math.max(0,Math.min(100,(lvl-0)/1000*100))*0.97+"%";
+    $("trueLvl").textContent=fmt(lvl,0)+" L";
+    $("loopMa").textContent=mA.toFixed(2)+" mA";
+    $("seen").innerHTML=fault?'<span class="bad">FAULT</span>':fmt(seen,0)+" L";
+    $("lvalve").className="lamp"+(valve?" on":"");$("lfault").className="lamp"+(fault?" alarm":"");
+    var n="";
+    if(over)n="Overflow. The controller believed the tank was nearly empty and kept the valve open.";
+    else if(pulled&&fault)n="The wire is out and the check caught it. The valve is closed and the alarm is on. The tank keeps draining, but nothing overflows.";
+    else if(pulled)n="The wire is out, there is no range check, and the display reads 100 L. The controller sees an empty tank and keeps filling.";
+    $("simNote").textContent=n;
+  }
+  $("pull").addEventListener("click",function(){pulled=true});
+  $("restore").addEventListener("click",function(){pulled=false});
+  $("reset2").addEventListener("click",reset2);
+  reset2();tick();
+  var reduce=window.matchMedia&&matchMedia("(prefers-reduced-motion: reduce)").matches;
+  timer=setInterval(tick,reduce?400:100);
+
+  /* panel 3 */
+  var BITS={INT:16,DINT:32};
+  function wrap(v,bits){var m=Math.pow(2,bits);v=((v%m)+m)%m;return v>=m/2?v-m:v}
+  function p3(){
+    var a=+$("mA").value,b=+$("mB").value,op=$("mOp").value,ty=$("mTy").value,exact,got,flag="OK",note="";
+    if(ty==="REAL"){a=Math.fround(a);b=Math.fround(b)}else{a=Math.trunc(a);b=Math.trunc(b)}
+    if(op==="ADD")exact=a+b;else if(op==="SUB")exact=a-b;else if(op==="MUL")exact=a*b;else if(op==="DIV")exact=b===0?NaN:a/b;else exact=b===0?NaN:a-Math.trunc(a/b)*b;
+    if(b===0&&(op==="DIV"||op==="MOD")){got=0;flag="ENO false";note="Divide by zero. Siemens returns 0 with ENO false, per Chapter 8. Guard the divisor with a compare before the box."}
+    else if(ty==="REAL"){
+      got=Math.fround(op==="MOD"?(a-Math.trunc(a/b)*b):exact);
+      if(Math.abs(got-exact)>0){flag="rounded"}
+      note="A REAL keeps about seven digits. Whole numbers above 16,777,216 start to skip."
+    } else {
+      var raw=(op==="DIV")?Math.trunc(exact):exact,bits=BITS[ty],lim=Math.pow(2,bits-1);
+      if(op==="DIV"&&Math.abs(exact-raw)>0){flag="truncated";note="Integer divide drops the fraction toward zero. Multiply first, then divide."}
+      if(raw>=lim||raw<-lim){got=wrap(raw,bits);flag="OVERFLOW";note=ty+" holds "+fmt(-lim)+" to "+fmt(lim-1)+". The result does not fit, ENO goes false (Siemens) or S:V sets (Logix), and the low bits come back as the answer."}
+      else got=raw;
+      if(op==="MOD"&&!note)note="MOD is the remainder: IN1 minus the whole quotient times IN2."
+    }
+    $("mExact").textContent=isNaN(exact)?"undefined":fmt(exact,ty==="REAL"?6:(op==="DIV"?3:0));
+    $("mGot").textContent=fmt(got,ty==="REAL"?7:0);
+    $("mFlag").textContent=flag;$("mFlag").className=flag==="OK"?"ok":"bad";
+    $("mNote").textContent=note||"The result fits and nothing was lost.";
+  }
+  ["mA","mB","mOp","mTy"].forEach(function(i){$(i).addEventListener("input",p3);$(i).addEventListener("change",p3)});
+  var cases={ovf:[27648,900,"MUL","INT"],trunc:[13824,27648,"DIV","INT"],zero:[10,0,"DIV","INT"],mod:[17,5,"MOD","INT"]};
+  Array.prototype.forEach.call(document.querySelectorAll("[data-case]"),function(b){b.addEventListener("click",function(){
+    var c=cases[b.getAttribute("data-case")];$("mA").value=c[0];$("mB").value=c[1];$("mOp").value=c[2];$("mTy").value=c[3];p3()})});
+  $("cents").addEventListener("click",function(){
+    var t=0,f=Math.fround(0.01),L=[];
+    for(var i=1;i<=100;i++){t=Math.fround(t+f);if(i===10||i===50||i===100)L.push("after "+i+" adds: "+t.toFixed(9))}
+    L.push("EQU against 1.00: "+(t===1?"true":"FALSE"));
+    L.push("difference from 1.00: "+(t-1).toExponential(2));
+    $("centsOut").textContent=L.join("\n");$("centsBox").hidden=false;
+  });
+  p3();
+})();
+</script>
+</body>
+</html>

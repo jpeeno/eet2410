@@ -1,0 +1,984 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Timer Lab</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  /* Layout: one instrument bench, four stations selected by tab. Each station is
+     controls, a ladder view of the instruction, and a trace that draws itself. */
+  :root{
+    --ground:#EDEFEE; --panel:#FAFBFA; --ink:#14181D; --soft:#5A646B;
+    --rule:#C6CFD2; --rule-soft:#DFE5E6;
+    --live:#C87A00; --live-soft:#F6E6C8; --dead:#98A2A8;
+    --ramp:#3F66A0; --ramp-soft:#DCE6F4;
+    --fault:#6E2F2A; --fault-soft:#F2E6E3; --good:#2F7D32; --good-soft:#E3F1E4;
+    --ab:#C8102E; --ab-wash:#FDF2F3; --sie:#007C7C; --sie-wash:#EFF8F8;
+    --shadow:0 1px 0 rgba(20,24,29,.05), 0 8px 24px -18px rgba(20,24,29,.5);
+    color-scheme:light;
+  }
+  @media (prefers-color-scheme: dark){
+    :root:not([data-theme="light"]){
+      --ground:#14181A; --panel:#1C2124; --ink:#E7ECEC; --soft:#98A3A8;
+      --rule:#394246; --rule-soft:#2A3134;
+      --live:#F0A63A; --live-soft:#3A2C12; --dead:#5C666B;
+      --ramp:#7FA3DB; --ramp-soft:#1F2E45;
+      --fault:#E08C82; --fault-soft:#3A2320; --good:#6FBF73; --good-soft:#1F3321;
+      --ab:#E5586C; --ab-wash:#3A1F23; --sie:#3DB3B3; --sie-wash:#173133;
+      --shadow:0 1px 0 rgba(0,0,0,.3), 0 8px 24px -18px #000;
+      color-scheme:dark;
+    }
+  }
+  :root[data-theme="dark"]{
+    --ground:#14181A; --panel:#1C2124; --ink:#E7ECEC; --soft:#98A3A8;
+    --rule:#394246; --rule-soft:#2A3134;
+    --live:#F0A63A; --live-soft:#3A2C12; --dead:#5C666B;
+    --ramp:#7FA3DB; --ramp-soft:#1F2E45;
+    --fault:#E08C82; --fault-soft:#3A2320; --good:#6FBF73; --good-soft:#1F3321;
+    --ab:#E5586C; --ab-wash:#3A1F23; --sie:#3DB3B3; --sie-wash:#173133;
+    --shadow:0 1px 0 rgba(0,0,0,.3), 0 8px 24px -18px #000;
+    color-scheme:dark;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--ground);color:var(--ink);padding-inline:16px;
+       font:400 15px/1.55 "IBM Plex Sans",system-ui,-apple-system,sans-serif}
+  .wrap{max-width:1040px;margin:0 auto;padding-block:1.75rem 3rem}
+  .eyebrow{font:600 .8rem "Barlow Semi Condensed",system-ui,sans-serif;letter-spacing:.14em;
+           text-transform:uppercase;color:var(--soft);margin:0 0 .35rem}
+  h1{font:700 2.5rem/1.05 "Barlow Semi Condensed",system-ui,sans-serif;margin:0 0 .6rem;text-wrap:balance}
+  h2{font:600 1.35rem/1.15 "Barlow Semi Condensed",system-ui,sans-serif;margin:0;text-wrap:balance}
+  .lede{max-width:66ch;color:var(--soft);margin:0 0 1.4rem}
+  .tabs{display:flex;flex-wrap:wrap;gap:.5rem;margin:0 0 1rem}
+  button{font:500 .95rem "IBM Plex Sans",system-ui,sans-serif;cursor:pointer;
+         background:var(--panel);color:var(--ink);border:1.5px solid var(--rule);
+         border-radius:3px;padding:.5rem .95rem;transition:background .12s,border-color .12s}
+  button:hover:not(:disabled){border-color:var(--live)}
+  button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--live);outline-offset:2px}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  button[aria-pressed="true"],button[aria-selected="true"]{background:var(--live-soft);border-color:var(--live)}
+  .tab{font:600 1rem "Barlow Semi Condensed",system-ui,sans-serif;letter-spacing:.02em}
+  .panel{background:var(--panel);border:1px solid var(--rule);border-radius:4px;box-shadow:var(--shadow);overflow:hidden}
+  .phead{display:flex;align-items:baseline;gap:.75rem;padding:1rem 1.25rem .8rem;
+         border-bottom:1px solid var(--rule-soft);flex-wrap:wrap}
+  .num{font:600 .85rem "IBM Plex Mono",monospace;color:var(--live)}
+  .phead .sub{margin-left:auto;font-size:.85rem;color:var(--soft);text-align:right;max-width:46ch}
+  .body{padding:1rem 1.25rem 1.25rem;display:flex;flex-direction:column;gap:1rem}
+  .ctrl{display:flex;flex-wrap:wrap;gap:.75rem 1.5rem;align-items:flex-end}
+  .grp{display:flex;flex-direction:column;gap:.3rem;min-width:0}
+  .grp>.cap{font:600 .72rem "Barlow Semi Condensed",sans-serif;letter-spacing:.12em;text-transform:uppercase;color:var(--soft)}
+  .row{display:flex;flex-wrap:wrap;gap:.4rem}
+  .seg button{padding:.4rem .8rem}
+  .seg button[data-p="ab"][aria-pressed="true"]{border-color:var(--ab);background:var(--ab-wash)}
+  .seg button[data-p="sie"][aria-pressed="true"]{border-color:var(--sie);background:var(--sie-wash)}
+  .dot{display:inline-block;width:.6rem;height:.6rem;border-radius:50%;margin-right:.4rem;vertical-align:baseline}
+  .dot.ab{background:var(--ab)} .dot.sie{background:var(--sie)}
+  .big{font:600 1.05rem "Barlow Semi Condensed",sans-serif;letter-spacing:.03em;min-width:8.5rem;padding:.6rem 1.1rem}
+  .big[aria-pressed="true"]{background:var(--live);border-color:var(--live);color:#14181D}
+  .push{user-select:none;touch-action:none}
+  .push.down{background:var(--live-soft);border-color:var(--live)}
+  input[type=range]{width:14rem;max-width:100%;accent-color:var(--live)}
+  select{font:500 .95rem "IBM Plex Sans",sans-serif;background:var(--panel);color:var(--ink);
+         border:1.5px solid var(--rule);border-radius:3px;padding:.45rem .6rem;max-width:100%}
+  .val{font:600 .95rem "IBM Plex Mono",monospace}
+  .check{display:flex;gap:.45rem;align-items:center;font-size:.92rem}
+  .view{display:grid;grid-template-columns:minmax(0,1fr) 15rem;gap:1rem;align-items:start}
+  @media (max-width:820px){.view{grid-template-columns:minmax(0,1fr)}}
+  .scroll{overflow-x:auto;border:1px solid var(--rule-soft);border-radius:3px;background:var(--panel)}
+  .scroll svg{display:block;min-width:620px;width:100%;height:auto}
+  .members{border:1px solid var(--rule-soft);border-radius:3px;padding:.7rem .85rem;display:flex;flex-direction:column;gap:.35rem}
+  .members .tag{font:500 .8rem "IBM Plex Mono",monospace;color:var(--soft);margin-bottom:.2rem;overflow-wrap:anywhere}
+  .mem{display:flex;align-items:center;gap:.55rem;font:500 .9rem "IBM Plex Mono",monospace}
+  .mem .lamp{width:.8rem;height:.8rem;border-radius:50%;border:1.5px solid var(--dead);background:transparent;flex:none}
+  .mem.on .lamp{background:var(--live);border-color:var(--live)}
+  .mem .v{margin-left:auto;font-weight:600}
+  .mem.num .lamp{border-radius:2px;border-color:var(--ramp);background:var(--ramp-soft)}
+  canvas{display:block;width:100%;border:1px solid var(--rule-soft);border-radius:3px;background:var(--panel)}
+  .verdict{margin:0;padding:.75rem 1rem;border-left:3px solid var(--live);background:var(--ground);
+           border-radius:0 3px 3px 0;font-size:.95rem;min-height:2.6rem}
+  .verdict.bad{border-left-color:var(--fault);color:var(--fault)}
+  .hint{font-size:.88rem;color:var(--soft);margin:0;max-width:78ch}
+  /* ladder drawing */
+  svg .rail{stroke:var(--ink);stroke-width:3}
+  svg .wire{stroke:var(--dead);stroke-width:3;fill:none;transition:stroke .1s}
+  svg .wire.hot{stroke:var(--live)}
+  svg .bar{stroke:var(--ink);stroke-width:3}
+  svg .glow{fill:var(--live);opacity:0;transition:opacity .1s}
+  svg .glow.on{opacity:.35}
+  svg .boxr{fill:var(--panel);stroke:var(--ink);stroke-width:2}
+  svg .boxr.timing{stroke:var(--live);stroke-width:3}
+  svg .boxr.idle{stroke-dasharray:6 4}
+  svg .hdr{fill:var(--rule-soft)}
+  svg .t{font:500 13px "IBM Plex Mono",monospace;fill:var(--ink)}
+  svg .tb{font:600 14px "IBM Plex Mono",monospace;fill:var(--ink)}
+  svg .ts{font:500 12px "IBM Plex Mono",monospace;fill:var(--soft)}
+  svg .tl{font:600 13px "Barlow Semi Condensed",sans-serif;fill:var(--ink)}
+  svg .lamp{fill:transparent;stroke:var(--dead);stroke-width:2}
+  svg g.on .lamp{fill:var(--live);stroke:var(--live)}
+  svg g.on .lt{fill:#14181D}
+  svg .skipnote{font:600 13px "Barlow Semi Condensed",sans-serif;fill:var(--fault);opacity:0}
+  svg g.on .skipnote{opacity:1}
+  svg .dash{stroke:var(--dead);stroke-width:2;stroke-dasharray:4 4}
+  svg .coil{stroke:var(--ink);stroke-width:3;fill:none}
+  svg g.on .coil{stroke:var(--live)}
+  svg .vend-ab{fill:var(--ab);font:600 12px "Barlow Semi Condensed",sans-serif;letter-spacing:.08em}
+  svg .vend-sie{fill:var(--sie);font:600 12px "Barlow Semi Condensed",sans-serif;letter-spacing:.08em}
+  .scn{display:flex;flex-wrap:wrap;gap:.4rem}
+  .scn button{font-size:.9rem}
+  .spec{margin:0;padding:.75rem 1rem;background:var(--ground);border-radius:3px;font-size:.95rem}
+  .results{display:flex;flex-direction:column;gap:.35rem;margin:0;padding:0;list-style:none}
+  .results li{display:flex;gap:.6rem;padding:.4rem .7rem;border-left:3px solid var(--rule);background:var(--ground);border-radius:0 3px 3px 0;font-size:.93rem}
+  .results li.ok{border-left-color:var(--good)} .results li.no{border-left-color:var(--fault)}
+  .results li b{font:600 .8rem "IBM Plex Mono",monospace;flex:none;width:2.6rem;padding-top:.15rem}
+  .results li.ok b{color:var(--good)} .results li.no b{color:var(--fault)}
+  .final{padding:.7rem 1rem;border-radius:3px;font-weight:600}
+  .final.ok{background:var(--good-soft);color:var(--good)} .final.no{background:var(--fault-soft);color:var(--fault)}
+  table.names{border-collapse:collapse;font-size:.88rem;min-width:30rem}
+  table.names th,table.names td{border-bottom:1px solid var(--rule-soft);padding:.35rem .7rem;text-align:left;font-family:"IBM Plex Mono",monospace;font-weight:500}
+  table.names th{font:600 .72rem "Barlow Semi Condensed",sans-serif;letter-spacing:.12em;text-transform:uppercase;color:var(--soft)}
+  footer{margin-top:2rem;padding-top:1rem;border-top:1px solid var(--rule);font-size:.85rem;color:var(--soft);max-width:72ch}
+  @media (prefers-reduced-motion: reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<main class="wrap">
+  <p class="eyebrow">EET 2410 &middot; Session 10 &middot; Chapter 7</p>
+  <h1>Timer Lab</h1>
+  <p class="lede">Press the input and watch the timer run. Each station draws the timing diagram as it happens, beside the same instruction as it appears in Studio 5000 or TIA Portal. Everything runs in real time; the speed control is there when a long preset gets tedious.</p>
+
+  <div class="tabs" role="tablist" aria-label="Timer Lab stations">
+    <button class="tab" role="tab" data-tab="live" aria-selected="true">1 &middot; Live trace</button>
+    <button class="tab" role="tab" data-tab="compare" aria-selected="false">2 &middot; One input, every timer</button>
+    <button class="tab" role="tab" data-tab="break" aria-selected="false">3 &middot; Break it</button>
+    <button class="tab" role="tab" data-tab="pick" aria-selected="false">4 &middot; Pick the timer</button>
+  </div>
+
+  <!-- ============ 1. LIVE TRACE ============ -->
+  <section class="panel" id="p-live" role="tabpanel">
+    <div class="phead"><span class="num">STATION 1</span><h2>Live trace</h2>
+      <span class="sub">The accumulator is drawn as it climbs. Hold the input for different lengths and watch each bit follow.</span></div>
+    <div class="body">
+      <div class="ctrl">
+        <div class="grp"><span class="cap">Platform</span>
+          <div class="row seg" id="l-plat">
+            <button data-p="ab" aria-pressed="true"><span class="dot ab"></span>CompactLogix</button>
+            <button data-p="sie" aria-pressed="false"><span class="dot sie"></span>S7-1200</button>
+          </div></div>
+        <div class="grp"><span class="cap">Timer</span>
+          <div class="row seg" id="l-type"></div></div>
+        <div class="grp"><span class="cap">Input</span>
+          <div class="row">
+            <button class="big" id="l-in" aria-pressed="false">Input: OFF</button>
+            <button class="big push" id="l-push">Hold to press</button>
+          </div></div>
+        <div class="grp" id="l-rs-grp" hidden><span class="cap" id="l-rs-cap">Reset</span>
+          <button class="big push" id="l-rs">Hold RES</button></div>
+        <div class="grp"><span class="cap">Preset <span class="val" id="l-pre-v">3.0 s</span></span>
+          <input type="range" id="l-pre" min="1" max="10" step="0.5" value="3" aria-label="Preset in seconds"></div>
+      </div>
+      <div class="ctrl">
+        <div class="grp"><span class="cap">Textbook pattern</span>
+          <div class="row"><button id="l-replay">Replay</button><button id="l-stop" disabled>Stop replay</button></div></div>
+        <div class="grp"><span class="cap">Speed</span>
+          <select id="l-speed" aria-label="Simulation speed"><option value="0.5">0.5x</option><option value="1" selected>1x</option><option value="2">2x</option><option value="4">4x</option></select></div>
+        <div class="grp"><span class="cap">Trace</span>
+          <div class="row"><button id="l-clear">Clear trace</button></div></div>
+        <label class="check"><input type="checkbox" id="l-predict"> Hide the outputs, predict first</label>
+      </div>
+      <div class="view">
+        <div class="scroll" id="l-svg"></div>
+        <div class="members" id="l-mem"></div>
+      </div>
+      <canvas id="l-chart" aria-label="Timing diagram drawn as the timer runs"></canvas>
+      <p class="verdict" id="l-status" aria-live="polite"></p>
+      <p class="hint" id="l-hint"></p>
+    </div>
+  </section>
+
+  <!-- ============ 2. COMPARE ============ -->
+  <section class="panel" id="p-compare" role="tabpanel" hidden>
+    <div class="phead"><span class="num">STATION 2</span><h2>One input, every timer</h2>
+      <span class="sub">The same input drives all of them. The faint ramp behind each line is the accumulated time; the line is the output bit.</span></div>
+    <div class="body">
+      <div class="ctrl">
+        <div class="grp"><span class="cap">Input</span>
+          <div class="row"><button class="big" id="c-in" aria-pressed="false">Input: OFF</button>
+          <button class="big push" id="c-push">Hold to press</button></div></div>
+        <div class="grp"><span class="cap">Reset (RTO, TONR)</span><button class="big push" id="c-rs">Hold RES / R</button></div>
+        <div class="grp"><span class="cap">Preset <span class="val" id="c-pre-v">3.0 s</span></span>
+          <input type="range" id="c-pre" min="1" max="6" step="0.5" value="3" aria-label="Preset in seconds"></div>
+        <div class="grp"><span class="cap">Pattern</span>
+          <div class="row"><button id="c-replay">Replay a test pattern</button><button id="c-stop" disabled>Stop</button></div></div>
+        <div class="grp"><span class="cap">Speed</span>
+          <select id="c-speed" aria-label="Simulation speed"><option value="0.5">0.5x</option><option value="1" selected>1x</option><option value="2">2x</option><option value="4">4x</option></select></div>
+        <div class="grp"><span class="cap">Trace</span><button id="c-clear">Clear trace</button></div>
+      </div>
+      <canvas id="c-chart" aria-label="All timers on one time axis"></canvas>
+      <p class="verdict" id="c-status" aria-live="polite"></p>
+      <div class="scroll"><table class="names">
+        <thead><tr><th>Behavior</th><th>Allen-Bradley</th><th>Siemens</th></tr></thead>
+        <tbody>
+          <tr><td>Delay the start</td><td>TON</td><td>TON</td></tr>
+          <tr><td>Delay the stop</td><td>TOF</td><td>TOF</td></tr>
+          <tr><td>Remember the total</td><td>RTO + RES</td><td>TONR</td></tr>
+          <tr><td>Fixed-length pulse</td><td>none (seal circuit + TON)</td><td>TP</td></tr>
+        </tbody></table></div>
+      <p class="hint">Try this: tap the input twice quickly, then hold it long. TP ignores the second tap, TON never finishes on a short tap, TOF forgives a short gap, and the retentive timer keeps adding until you hold reset.</p>
+    </div>
+  </section>
+
+  <!-- ============ 3. BREAK IT ============ -->
+  <section class="panel" id="p-break" role="tabpanel" hidden>
+    <div class="phead"><span class="num">STATION 3</span><h2>Break it</h2>
+      <span class="sub">Two ways to make a healthy timer lie, both on the Allen-Bradley side.</span></div>
+    <div class="body">
+      <div class="ctrl">
+        <div class="grp"><span class="cap">Program</span>
+          <div class="row seg" id="b-mode">
+            <button data-m="ok" aria-pressed="true">One timer, one tag</button>
+            <button data-m="two" aria-pressed="false">Two TONs, one tag</button>
+            <button data-m="jmp" aria-pressed="false">Rung skipped by a jump</button>
+          </div></div>
+        <div class="grp"><span class="cap">Start A</span><button class="big" id="b-a" aria-pressed="false">Start A: OFF</button></div>
+        <div class="grp" id="b-b-grp" hidden><span class="cap">Start B</span><button class="big" id="b-b" aria-pressed="false">Start B: OFF</button></div>
+        <div class="grp" id="b-j-grp" hidden><span class="cap">Jump</span><button class="big" id="b-j" aria-pressed="false">Jump: OFF</button></div>
+        <div class="grp"><span class="cap">Preset <span class="val" id="b-pre-v">4.0 s</span></span>
+          <input type="range" id="b-pre" min="2" max="8" step="0.5" value="4" aria-label="Preset in seconds"></div>
+        <div class="grp"><span class="cap">Trace</span><button id="b-clear">Clear trace</button></div>
+      </div>
+      <div class="view">
+        <div class="scroll" id="b-svg"></div>
+        <div class="members" id="b-mem"></div>
+      </div>
+      <canvas id="b-chart" aria-label="Shared timer trace"></canvas>
+      <p class="verdict" id="b-status" aria-live="polite"></p>
+      <p class="hint">This is a simplified model. What a real controller does with two instructions on one tag depends on scan timing, and nobody should rely on it. The lesson is the same on both platforms: each timer needs its own block of memory.</p>
+    </div>
+  </section>
+
+  <!-- ============ 4. PICK ============ -->
+  <section class="panel" id="p-pick" role="tabpanel" hidden>
+    <div class="phead"><span class="num">STATION 4</span><h2>Pick the timer</h2>
+      <span class="sub">Choose the instruction and the preset, run the process, and see whether it behaves.</span></div>
+    <div class="body">
+      <div class="grp"><span class="cap">Scenario</span><div class="scn" id="k-scn"></div></div>
+      <p class="spec" id="k-spec"></p>
+      <div class="ctrl">
+        <div class="grp"><span class="cap">Timer</span>
+          <div class="row seg" id="k-type">
+            <button data-t="TON" aria-pressed="true">TON</button>
+            <button data-t="TOF" aria-pressed="false">TOF</button>
+            <button data-t="RTO" aria-pressed="false">RTO / TONR</button>
+            <button data-t="TP" aria-pressed="false">TP</button>
+          </div></div>
+        <div class="grp"><span class="cap">Preset <span class="val" id="k-pre-v">4.0 s</span></span>
+          <input type="range" id="k-pre" min="0.5" max="10" step="0.5" value="4" aria-label="Preset in seconds"></div>
+        <div class="grp"><span class="cap">Run</span>
+          <div class="row"><button class="big" id="k-run">Run process</button></div></div>
+        <div class="grp"><span class="cap">Speed</span>
+          <select id="k-speed" aria-label="Playback speed"><option value="1">1x</option><option value="2">2x</option><option value="4" selected>4x</option></select></div>
+      </div>
+      <canvas id="k-chart" aria-label="Scenario trace"></canvas>
+      <ul class="results" id="k-res"></ul>
+      <div class="final" id="k-final" hidden></div>
+      <p class="hint">Times in these scenarios are scaled to seconds so a run takes a few moments. The reasoning carries over to the real durations.</p>
+    </div>
+  </section>
+
+  <footer>Timer behavior follows the Allen-Bradley Logix instruction reference and the Siemens S7-1200 IEC timer documentation, and the timing diagrams in Chapter 7 of the course text. The ladder views are simplified drawings of each instruction.</footer>
+</main>
+<script>
+(function(){
+'use strict';
+var $=function(s,r){return (r||document).querySelector(s);};
+var $$=function(s,r){return Array.prototype.slice.call((r||document).querySelectorAll(s));};
+var STEP=10; /* simulation step in ms */
+function col(n){return getComputedStyle(document.documentElement).getPropertyValue(n).trim();}
+function fmtS(ms){return (ms/1000).toFixed(2)+' s';}
+
+/* ================= timer model ================= */
+function makeTimer(type){return {type:type,acc:0,dn:false,tt:false,en:false,lastIn:false,run:false};}
+function stepTimer(T,inp,pre,rs,dt){
+  T.en=!!inp;
+  var cap=function(a){return Math.min(a+dt,Math.max(pre,a));};
+  switch(T.type){
+  case 'TON':
+    if(inp){T.acc=cap(T.acc);T.dn=T.acc>=pre;T.tt=!T.dn;}
+    else{T.acc=0;T.dn=false;T.tt=false;}
+    break;
+  case 'TOF':
+    if(inp){T.dn=true;T.acc=0;T.tt=false;}
+    else if(T.dn){T.acc=cap(T.acc);if(T.acc>=pre){T.dn=false;T.tt=false;}else{T.tt=true;}}
+    else{T.tt=false;}
+    break;
+  case 'RTO':
+    if(rs){T.acc=0;T.dn=false;T.tt=false;}
+    else if(inp){T.acc=cap(T.acc);T.dn=T.acc>=pre;T.tt=!T.dn;}
+    else{T.tt=false;}
+    break;
+  case 'TP':
+    if(!T.run){
+      if(inp&&!T.lastIn){T.run=true;T.acc=0;}
+      else if(!inp){T.acc=0;}
+    }
+    if(T.run){T.acc=Math.min(T.acc+dt,pre);if(T.acc>=pre){T.run=false;}}
+    T.dn=T.run;T.tt=T.run;
+    break;
+  }
+  T.lastIn=!!inp;
+}
+function inIv(iv,t){for(var i=0;i<iv.length;i++){if(t>=iv[i][0]&&t<iv[i][1])return true;}return false;}
+function build(tokens,t0){
+  var iv=[],rs=[],t=t0;
+  tokens.forEach(function(k){
+    if(k[0]==='i')iv.push([t,t+k[1]]);
+    if(k[0]==='r')rs.push([t,t+k[1]]);
+    t+=k[1];
+  });
+  return {iv:iv,rs:rs,end:t};
+}
+function pattern(type,p){
+  var tk;
+  switch(type){
+  case 'TON': tk=[['i',1.6*p],['g',0.8],['i',0.5*p],['g',0.8],['i',1.3*p],['g',1.0]];break;
+  case 'TOF': tk=[['i',1.2],['g',1.5*p],['i',1.0],['g',0.4*p],['i',1.0],['g',1.6*p]];break;
+  case 'RTO': tk=[['i',0.4*p],['g',0.5],['i',0.3*p],['g',0.5],['r',0.5],['g',0.5],['i',0.6*p],['g',0.5],['i',0.6*p],['g',0.5],['r',0.5],['g',1]];break;
+  case 'TP':  tk=[['i',1.8*p],['g',0.5*p],['i',0.15*p],['g',0.2*p],['i',0.15*p],['g',1.4*p],['i',0.3*p],['g',1.4*p]];break;
+  default:    tk=[['i',0.5*p],['g',0.6],['i',1.6*p],['g',0.3*p],['i',0.4*p],['g',0.3*p],['i',0.4*p],['g',1.7*p],['i',2.1*p],['g',0.8],['r',0.6],['g',1]];
+  }
+  return build(tk,1);
+}
+
+/* ================= trace chart ================= */
+function Chart(cv){this.cv=cv;this.ctx=cv.getContext('2d');}
+Chart.prototype.draw=function(lanes,hist,tNow,W){
+  var cv=this.cv,ctx=this.ctx,dpr=window.devicePixelRatio||1,w=cv.clientWidth;
+  if(!w)return;
+  var small=w<540,labW=small?76:128,padR=12,top=6,axisH=22,h=top,i;
+  for(i=0;i<lanes.length;i++){var L=lanes[i];L.h=L.kind==='a'?92:(L.ramp?50:38);h+=L.h+8;}
+  h+=axisH;
+  var pw=Math.round(w*dpr),ph=Math.round(h*dpr);
+  if(cv.width!==pw||cv.height!==ph){cv.width=pw;cv.height=ph;}
+  cv.style.height=h+'px';
+  ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);
+  var C={ink:col('--ink'),soft:col('--soft'),rule:col('--rule-soft'),live:col('--live'),liveS:col('--live-soft'),
+         ramp:col('--ramp'),rampS:col('--ramp-soft'),panel:col('--panel')};
+  var plotX=labW,plotW=w-labW-padR,tStart=Math.max(0,tNow-W);
+  var sx=function(t){return plotX+(t-tStart)/W*plotW;};
+  ctx.lineWidth=1;ctx.font='11px "IBM Plex Mono", monospace';ctx.textBaseline='alphabetic';
+  var lblStep=W>24?5:2;
+  while(plotW/W*lblStep<46)lblStep*=2;
+  for(var t=Math.ceil(tStart);t<=tStart+W+0.001;t++){
+    var gx=sx(t);ctx.strokeStyle=C.rule;ctx.beginPath();ctx.moveTo(gx,top);ctx.lineTo(gx,h-axisH);ctx.stroke();
+    if(t%lblStep===0){ctx.fillStyle=C.soft;ctx.textAlign='center';ctx.fillText(t+' s',gx,h-7);}
+  }
+  var n=hist.length,i0=0;
+  if(n){i0=Math.max(0,Math.floor((tStart-hist[0].t)/(STEP/1000))-2);}
+  var y=top;
+  for(i=0;i<lanes.length;i++){
+    var l=lanes[i],y0=y,hh=l.h,base=y0+hh-5,topY=y0+5;
+    ctx.textAlign='left';ctx.fillStyle=C.ink;ctx.font='600 13px "Barlow Semi Condensed", sans-serif';
+    ctx.fillText(l.label,6,y0+hh/2+(l.sub?-1:4));
+    if(l.sub){ctx.fillStyle=C.soft;ctx.font='11px "IBM Plex Mono", monospace';ctx.fillText(l.sub,6,y0+hh/2+13);}
+    ctx.strokeStyle=C.rule;ctx.beginPath();ctx.moveTo(plotX,y0+hh);ctx.lineTo(plotX+plotW,y0+hh);ctx.stroke();
+    if(l.hidden){
+      ctx.save();ctx.beginPath();ctx.rect(plotX,y0,plotW,hh);ctx.clip();
+      ctx.strokeStyle=C.rule;
+      for(var hx=plotX-hh;hx<plotX+plotW;hx+=9){ctx.beginPath();ctx.moveTo(hx,y0+hh);ctx.lineTo(hx+hh,y0);ctx.stroke();}
+      ctx.restore();
+      ctx.fillStyle=C.soft;ctx.font='12px "IBM Plex Sans", sans-serif';ctx.textAlign='center';
+      ctx.fillText('hidden until you reveal it',plotX+plotW/2,y0+hh/2+4);
+    }else if(n){
+      var color=l.color==='live'?C.live:(l.color==='ramp'?C.ramp:C.ink);
+      var fill=l.color==='live'?C.liveS:(l.color==='ramp'?C.rampS:C.rule);
+      var pts=[],j,s;
+      if(l.kind==='a'){
+        var ymax=l.ymax||1,yv=function(v){return base-Math.min(v,ymax)/ymax*(base-topY);};
+        for(j=i0;j<n;j++){s=hist[j];if(s.t>tNow+1e-6)break;pts.push([sx(s.t),yv(s[l.key])]);}
+        if(pts.length){
+          ctx.beginPath();ctx.moveTo(pts[0][0],base);
+          pts.forEach(function(p){ctx.lineTo(p[0],p[1]);});
+          ctx.lineTo(pts[pts.length-1][0],base);ctx.closePath();ctx.fillStyle=C.rampS;ctx.fill();
+          ctx.beginPath();pts.forEach(function(p,k){if(k)ctx.lineTo(p[0],p[1]);else ctx.moveTo(p[0],p[1]);});
+          ctx.strokeStyle=C.ramp;ctx.lineWidth=2.5;ctx.stroke();ctx.lineWidth=1;
+        }
+        if(l.ref!=null){
+          var ry=yv(l.ref);ctx.setLineDash([5,4]);ctx.strokeStyle=C.soft;ctx.beginPath();ctx.moveTo(plotX,ry);ctx.lineTo(plotX+plotW,ry);ctx.stroke();ctx.setLineDash([]);
+          ctx.fillStyle=C.soft;ctx.font='11px "IBM Plex Mono", monospace';ctx.textAlign='right';
+          ctx.fillText((l.refLabel||'PRE')+' '+Math.round(l.ref),plotX+plotW-4,ry-4);
+        }
+      }else{
+        if(l.ramp){
+          var rp=[],rm=l.rmax||1;
+          for(j=i0;j<n;j++){s=hist[j];if(s.t>tNow+1e-6)break;rp.push([sx(s.t),base-Math.min(s[l.ramp],rm)/rm*(base-topY)]);}
+          if(rp.length){
+            ctx.beginPath();ctx.moveTo(rp[0][0],base);rp.forEach(function(p){ctx.lineTo(p[0],p[1]);});
+            ctx.lineTo(rp[rp.length-1][0],base);ctx.closePath();ctx.fillStyle=C.rampS;ctx.fill();
+          }
+        }
+        var last=null;
+        for(j=i0;j<n;j++){
+          s=hist[j];if(s.t>tNow+1e-6)break;
+          var px=sx(s.t),py=s[l.key]?topY:base;
+          if(last===null){pts.push([px,py]);}else{pts.push([px,last]);pts.push([px,py]);}
+          last=py;
+        }
+        if(pts.length){
+          ctx.beginPath();ctx.moveTo(pts[0][0],base);pts.forEach(function(p){ctx.lineTo(p[0],p[1]);});
+          ctx.lineTo(pts[pts.length-1][0],base);ctx.closePath();ctx.fillStyle=fill;ctx.globalAlpha=0.55;ctx.fill();ctx.globalAlpha=1;
+          ctx.beginPath();pts.forEach(function(p,k){if(k)ctx.lineTo(p[0],p[1]);else ctx.moveTo(p[0],p[1]);});
+          ctx.strokeStyle=color;ctx.lineWidth=2.5;ctx.stroke();ctx.lineWidth=1;
+        }
+      }
+    }
+    y+=hh+8;
+  }
+  if(tNow>0){
+    var nx=sx(Math.min(tNow,tStart+W));
+    ctx.strokeStyle=C.live;ctx.globalAlpha=0.7;ctx.beginPath();ctx.moveTo(nx,top);ctx.lineTo(nx,h-axisH);ctx.stroke();ctx.globalAlpha=1;
+  }
+};
+function trim(h){if(h.length>9000)h.splice(0,3000);}
+
+/* ================= ladder drawings ================= */
+function wire(x1,y,x2,key){return '<line class="wire" data-w="'+key+'" x1="'+x1+'" y1="'+y+'" x2="'+x2+'" y2="'+y+'"/>';}
+function contact(x,y,label,key){
+  return '<g><rect class="glow" data-g="'+key+'" x="'+(x+3)+'" y="'+(y-12)+'" width="14" height="24"/>'+
+    '<line class="bar" x1="'+x+'" y1="'+(y-14)+'" x2="'+x+'" y2="'+(y+14)+'"/>'+
+    '<line class="bar" x1="'+(x+20)+'" y1="'+(y-14)+'" x2="'+(x+20)+'" y2="'+(y+14)+'"/>'+
+    '<text class="tl" x="'+(x+10)+'" y="'+(y-22)+'" text-anchor="middle">'+label+'</text></g>';
+}
+function coil(cx,y,label,key){
+  return '<g data-b="'+key+'"><path class="coil" d="M'+(cx-7)+','+(y-13)+' q-9,13 0,26"/><path class="coil" d="M'+(cx+7)+','+(y-13)+' q9,13 0,26"/>'+
+    '<text class="tl" x="'+cx+'" y="'+(y-22)+'" text-anchor="middle">'+label+'</text></g>';
+}
+function lampPill(x,y,txt,key){
+  return '<g data-b="'+key+'"><rect class="lamp" x="'+x+'" y="'+(y-11)+'" width="48" height="22" rx="11"/>'+
+    '<text class="t lt" x="'+(x+24)+'" y="'+(y+4)+'" text-anchor="middle">'+txt+'</text></g>';
+}
+function rails(H){return '<line class="rail" x1="24" y1="14" x2="24" y2="'+(H-14)+'"/><line class="rail" x1="736" y1="14" x2="736" y2="'+(H-14)+'"/>';}
+function abTimerBox(x,y,type,tag){
+  return '<rect class="boxr" data-box="1" x="'+x+'" y="'+y+'" width="216" height="96"/>'+
+    '<rect class="hdr" x="'+(x+1)+'" y="'+(y+1)+'" width="214" height="22"/>'+
+    '<text class="tb" x="'+(x+12)+'" y="'+(y+17)+'">'+type+'</text>'+
+    '<text class="ts" x="'+(x+12)+'" y="'+(y+42)+'">Timer</text><text class="t" x="'+(x+70)+'" y="'+(y+42)+'">'+tag+'</text>'+
+    '<text class="ts" x="'+(x+12)+'" y="'+(y+64)+'">Preset</text><text class="t" x="'+(x+70)+'" y="'+(y+64)+'" data-t="pre">3000</text>'+
+    '<text class="ts" x="'+(x+12)+'" y="'+(y+86)+'">Accum</text><text class="t" x="'+(x+70)+'" y="'+(y+86)+'" data-t="acc">0</text>';
+}
+function abScene(type){
+  var rto=(type==='RTO'),H=264,s='<svg viewBox="0 0 760 '+H+'" role="img" aria-label="Allen-Bradley ladder rungs">'+rails(H);
+  s+='<text class="vend-ab" x="40" y="22">ALLEN-BRADLEY &#183; STUDIO 5000</text>';
+  s+=wire(24,78,100,'rail')+contact(100,78,'Input_PB','in')+wire(120,78,262,'in');
+  s+=abTimerBox(262,42,type,'Delay_Tmr');
+  s+=lampPill(484,64,'(EN)','en')+'<line class="dash" x1="532" y1="64" x2="736" y2="64"/>';
+  s+=lampPill(484,112,'(DN)','dn')+'<line class="dash" x1="532" y1="112" x2="736" y2="112"/>';
+  if(rto){
+    s+=wire(24,178,100,'rail')+contact(100,178,'Reset_PB','rs')+wire(120,178,520,'rs');
+    s+='<g data-b="rs"><rect class="boxr" x="520" y="156" width="150" height="44"/><text class="tb" x="532" y="174">RES</text><text class="t" x="532" y="192">Delay_Tmr</text></g>'+wire(670,178,736,'rs');
+    s+=wire(24,230,100,'rail')+contact(100,230,'Delay_Tmr.DN','dn')+wire(120,230,584,'dn')+coil(600,230,'Motor','dn')+wire(612,230,736,'dn');
+  }else{
+    s+=wire(24,178,100,'rail')+contact(100,178,'Delay_Tmr.DN','dn')+wire(120,178,584,'dn')+coil(600,178,'Motor','dn')+wire(612,178,736,'dn');
+    s+=wire(24,230,100,'rail')+contact(100,230,'Delay_Tmr.TT','tt')+wire(120,230,584,'tt')+coil(600,230,'Waiting_Lamp','tt')+wire(612,230,736,'tt');
+  }
+  return s+'</svg>';
+}
+function sieScene(type){
+  var tonr=(type==='RTO'),nm={TON:'TON',TOF:'TOF',RTO:'TONR',TP:'TP'}[type];
+  var inY=92,rY=144,etY=tonr?118:118,ptY=tonr?186:118,bh=tonr?152:98,H=tonr?256:206;
+  var s='<svg viewBox="0 0 760 '+H+'" role="img" aria-label="Siemens timer block">'+rails(H);
+  s+='<text class="vend-sie" x="40" y="22">SIEMENS &#183; TIA PORTAL</text>';
+  s+='<text class="ts" x="385" y="46" text-anchor="middle">"IEC_Timer_0_DB"</text>';
+  s+='<rect class="boxr" data-box="1" x="300" y="54" width="170" height="'+bh+'"/>';
+  s+='<rect class="hdr" x="301" y="55" width="168" height="22"/><text class="tb" x="385" y="71" text-anchor="middle">'+nm+'</text>';
+  s+='<text class="t" x="310" y="'+(inY+4)+'">IN</text><text class="t" x="460" y="'+(inY+4)+'" text-anchor="end">Q</text>';
+  s+='<text class="t" x="460" y="'+(etY+4)+'" text-anchor="end">ET</text>';
+  if(tonr){s+='<text class="t" x="310" y="'+(rY+4)+'">R</text>';}
+  s+='<text class="t" x="310" y="'+(ptY+4)+'">PT</text>';
+  s+=wire(24,inY,100,'rail')+contact(100,inY,'Input','in')+wire(120,inY,300,'in');
+  if(tonr){s+=wire(24,rY,100,'rail')+contact(100,rY,'Reset','rs')+wire(120,rY,300,'rs');}
+  s+='<rect class="boxr" x="196" y="'+(ptY-12)+'" width="88" height="24"/><text class="t" x="240" y="'+(ptY+4)+'" text-anchor="middle" data-t="pt">T#3000MS</text>'+
+     '<line class="dash" x1="284" y1="'+ptY+'" x2="300" y2="'+ptY+'"/>';
+  s+=wire(470,inY,586,'q')+coil(600,inY,'Motor','q')+wire(612,inY,736,'q');
+  s+='<line class="dash" x1="470" y1="'+etY+'" x2="520" y2="'+etY+'"/><rect class="boxr" x="520" y="'+(etY-12)+'" width="170" height="24"/>'+
+     '<text class="ts" x="528" y="'+(etY+4)+'">Elapsed</text><text class="t" x="682" y="'+(etY+4)+'" text-anchor="end" data-t="et">T#0MS</text>';
+  return s+'</svg>';
+}
+function updateScene(root,state,texts){
+  $$('[data-w]',root).forEach(function(e){e.classList.toggle('hot',!!state[e.getAttribute('data-w')]);});
+  $$('[data-g]',root).forEach(function(e){e.classList.toggle('on',!!state[e.getAttribute('data-g')]);});
+  $$('[data-b]',root).forEach(function(e){e.classList.toggle('on',!!state[e.getAttribute('data-b')]);});
+  $$('[data-t]',root).forEach(function(e){var v=texts[e.getAttribute('data-t')];if(v!=null&&e.textContent!==v)e.textContent=v;});
+  var bx=$('[data-box]',root);
+  if(bx){bx.classList.toggle('timing',!!state.timing);bx.classList.toggle('idle',!state.timing);}
+}
+function memRows(rows,tag){
+  var h='<div class="tag">'+tag+'</div>';
+  rows.forEach(function(r){
+    h+='<div class="mem'+(r[2]?' num':'')+'" data-m="'+r[1]+'"><span class="lamp"></span><span>'+r[0]+'</span><span class="v"></span></div>';
+  });
+  return h;
+}
+function updateMem(root,state,texts){
+  $$('[data-m]',root).forEach(function(e){
+    var k=e.getAttribute('data-m');
+    if(!e.classList.contains('num'))e.classList.toggle('on',!!state[k]);
+    var v=texts[k];if(v!=null)$('.v',e).textContent=v;
+    else if(!e.classList.contains('num'))$('.v',e).textContent=state[k]?'1':'0';
+  });
+}
+
+/* ================= panel 1: live trace ================= */
+var P1={plat:'ab',type:'TON',pre:3000,T:makeTimer('TON'),latched:false,held:false,rsHeld:false,hist:[],k:0,carry:0,replay:null,speed:1,predict:false};
+var P1chart=new Chart($('#l-chart'));
+var TYPE_BTNS={ab:[['TON','TON'],['TOF','TOF'],['RTO','RTO']],sie:[['TP','TP'],['TON','TON'],['TOF','TOF'],['RTO','TONR']]};
+var PATTERN_FIG={TON:'Figures 7-28 and 7-6',TOF:'Figures 7-30 and 7-8',RTO:'Figures 7-32 and 7-9',TP:'Figure 7-5'};
+function p1Names(){
+  var ab=P1.plat==='ab';
+  return ab?{dn:'.DN',acc:'.ACC',en:'.EN',tt:'.TT'}:{dn:'Q',acc:'ET',en:'IN',tt:''};
+}
+function p1Build(){
+  var ab=P1.plat==='ab',host=$('#l-type');
+  host.innerHTML='';
+  TYPE_BTNS[P1.plat].forEach(function(b){
+    var el=document.createElement('button');el.textContent=b[1];el.setAttribute('data-t',b[0]);
+    el.setAttribute('aria-pressed',String(P1.type===b[0]));host.appendChild(el);
+  });
+  $('#l-svg').innerHTML=ab?abScene(P1.type):sieScene(P1.type);
+  var rows=ab?[['.PRE','pre',1],['.ACC','acc',1],['.EN','en'],['.TT','tt'],['.DN','dn']]:
+              [['.IN','in'],['.PT','pt',1],['.ET','et',1],['.Q','q']];
+  $('#l-mem').innerHTML=memRows(rows,ab?'Delay_Tmr (TIMER)':'"IEC_Timer_0_DB"');
+  var rto=P1.type==='RTO';
+  $('#l-rs-grp').hidden=!rto;
+  $('#l-rs-cap').textContent=ab?'RES instruction':'R input';
+  $('#l-rs').textContent=ab?'Hold RES':'Hold R';
+  $('#l-replay').textContent='Replay a pattern like '+PATTERN_FIG[P1.type];
+  var hints={
+    TON:'TON is non-retentive: let go before the preset and everything clears. Hold it past the preset and the done bit stays up until the input drops.',
+    TOF:'TOF starts timing when the input drops. Turn the input back on before the preset and the output never falls.',
+    RTO:'The retentive timer keeps its accumulated time when the input drops. Hold the reset to clear it.',
+    TP:'TP fires one pulse of exactly the preset off the rising edge. Tap the input again during the pulse and nothing changes.'
+  };
+  $('#l-hint').textContent=hints[P1.type];
+  p1Clear();
+}
+function p1Clear(){P1.T=makeTimer(P1.type);P1.hist=[];P1.k=0;P1.carry=0;p1EndReplay();}
+function p1EndReplay(){P1.replay=null;$('#l-stop').disabled=true;$('#l-replay').disabled=false;}
+function p1Step(){
+  var t=P1.k/100,inp,rs;
+  if(P1.replay){
+    inp=inIv(P1.replay.iv,t);rs=inIv(P1.replay.rs,t);
+    if(t>P1.replay.end+0.5){p1EndReplay();}
+  }else{inp=P1.latched||P1.held;rs=P1.rsHeld;}
+  stepTimer(P1.T,inp,P1.pre,rs,STEP);
+  P1.hist.push({t:t,en:inp,rs:rs,tt:P1.T.tt,dn:P1.T.dn,acc:P1.T.acc});
+  P1.k++;trim(P1.hist);
+}
+function p1Advance(ms){P1.carry+=ms;while(P1.carry>=STEP){P1.carry-=STEP;p1Step();}}
+function p1Status(){
+  var ab=P1.plat==='ab',N=p1Names(),T=P1.T,inp=T.en,pre=P1.pre,acc=T.acc;
+  var DN=N.dn,ACC=N.acc,rs=P1.replay?inIv(P1.replay.rs,(P1.k-1)/100):P1.rsHeld;
+  switch(P1.type){
+  case 'TON':
+    if(inp&&!T.dn)return 'Timing. '+(ab?'.TT is true and ':'')+ACC+' is climbing toward '+fmtS(pre)+'. '+DN+' is still false.';
+    if(inp&&T.dn)return DN+' is true and stays true as long as the input holds. '+ACC+' sits at the preset.';
+    return 'Input off. The timer clears itself: '+ACC+' is zero and '+DN+' is false. It keeps nothing about earlier timing.';
+  case 'TOF':
+    if(inp)return 'Input on. '+DN+' is true right away and '+ACC+' is held at zero.';
+    if(T.dn)return 'Input off, so the delay is running. '+DN+' stays true until '+ACC+' reaches the preset. Turn the input back on before then and the output never drops.';
+    if(acc>0)return 'The delay finished: '+DN+' fell when '+ACC+' reached the preset. It holds there until the input comes back.';
+    return 'Waiting for the input.';
+  case 'RTO':
+    if(rs)return 'Reset is held, so '+ACC+' and '+DN+' are forced to zero and false.';
+    if(inp&&!T.dn)return 'Timing. '+ACC+' is climbing and will keep what it has if the input drops.';
+    if(inp&&T.dn)return 'Done. '+DN+' stays true until '+(ab?'RES':'R')+' clears the timer.';
+    if(acc>0)return 'Input off, but '+ACC+' still holds '+fmtS(acc)+'. The next time the input comes on, timing continues from there. Only '+(ab?'RES':'R')+' clears it.';
+    return 'Waiting for the input.';
+  case 'TP':
+    if(T.run)return 'Pulse running. Q stays true for exactly the preset, whatever the input does now.';
+    if(inp&&acc>=pre)return 'The pulse is finished but the input is still on, so ET sits at the preset. A new pulse needs the input to drop and rise again.';
+    return 'Waiting for a rising edge on the input.';
+  }
+  return '';
+}
+function p1Draw(){
+  var ab=P1.plat==='ab',T=P1.T,pre=P1.pre,t=P1.k/100,N=p1Names();
+  var inp=T.en,rs=P1.replay?inIv(P1.replay.rs,Math.max(0,(P1.k-1)/100)):P1.rsHeld;
+  var state={rail:true,in:inp,en:inp,rs:rs,dn:T.dn,tt:T.tt,q:T.dn,timing:T.tt};
+  var texts={pre:String(pre),acc:String(Math.round(T.acc)),pt:'T#'+pre+'MS',et:'T#'+Math.round(T.acc)+'MS'};
+  updateScene($('#l-svg'),state,texts);
+  var mt=ab?{pre:pre+' ms',acc:Math.round(T.acc)+' ms'}:{pt:'T#'+pre+'ms',et:'T#'+Math.round(T.acc)+'ms'};
+  updateMem($('#l-mem'),{en:inp,tt:T.tt,dn:T.dn,'in':inp,q:T.dn},mt);
+  $('#l-status').textContent=p1Status();
+  var lanes,pre2=pre*1.2,hid=P1.predict;
+  var rto=P1.type==='RTO';
+  if(ab){
+    lanes=[{key:'en',label:'Rung',sub:'.EN',color:'ink'},{key:'tt',label:'.TT',color:'live',hidden:hid},{key:'dn',label:'.DN',color:'live',hidden:hid},
+           {key:'acc',kind:'a',label:'.ACC',sub:'ms',ymax:pre2,ref:pre,refLabel:'PRE',hidden:hid}];
+    if(rto)lanes.splice(1,0,{key:'rs',label:'RES',color:'ink'});
+  }else{
+    lanes=[{key:'en',label:'IN',color:'ink'},{key:'dn',label:'Q',color:'live',hidden:hid},{key:'acc',kind:'a',label:'ET',sub:'ms',ymax:pre2,ref:pre,refLabel:'PT',hidden:hid}];
+    if(rto)lanes.splice(1,0,{key:'rs',label:'R',color:'ink'});
+  }
+  P1chart.draw(lanes,P1.hist,t,18);
+}
+function holdButton(el,setter){
+  var on=function(e){if(e&&e.preventDefault)e.preventDefault();setter(true);el.classList.add('down');};
+  var off=function(){setter(false);el.classList.remove('down');};
+  el.addEventListener('pointerdown',on);
+  ['pointerup','pointerleave','pointercancel','blur'].forEach(function(ev){el.addEventListener(ev,off);});
+  el.addEventListener('keydown',function(e){if(e.key===' '||e.key==='Enter'){e.preventDefault();on();}});
+  el.addEventListener('keyup',function(e){if(e.key===' '||e.key==='Enter'){off();}});
+}
+function toggleButton(el,get,set,label){
+  el.addEventListener('click',function(){set(!get());el.setAttribute('aria-pressed',String(get()));el.textContent=label+': '+(get()?'ON':'OFF');});
+}
+(function(){
+  $('#l-plat').addEventListener('click',function(e){
+    var b=e.target.closest('button');if(!b)return;
+    P1.plat=b.getAttribute('data-p');
+    $$('#l-plat button').forEach(function(x){x.setAttribute('aria-pressed',String(x===b));});
+    if(P1.plat==='ab'&&P1.type==='TP')P1.type='TON';
+    p1Build();
+  });
+  $('#l-type').addEventListener('click',function(e){
+    var b=e.target.closest('button');if(!b)return;
+    P1.type=b.getAttribute('data-t');p1Build();
+  });
+  toggleButton($('#l-in'),function(){return P1.latched;},function(v){P1.latched=v;},'Input');
+  holdButton($('#l-push'),function(v){P1.held=v;});
+  holdButton($('#l-rs'),function(v){P1.rsHeld=v;});
+  $('#l-pre').addEventListener('input',function(e){P1.pre=Math.round(parseFloat(e.target.value)*1000);$('#l-pre-v').textContent=(P1.pre/1000).toFixed(1)+' s';});
+  $('#l-speed').addEventListener('change',function(e){P1.speed=parseFloat(e.target.value);});
+  $('#l-clear').addEventListener('click',function(){P1.hist=[];P1.k=0;P1.carry=0;P1.T=makeTimer(P1.type);});
+  $('#l-predict').addEventListener('change',function(e){P1.predict=e.target.checked;});
+  $('#l-replay').addEventListener('click',function(){
+    P1.T=makeTimer(P1.type);P1.hist=[];P1.k=0;P1.carry=0;
+    P1.replay=pattern(P1.type,P1.pre/1000);
+    $('#l-stop').disabled=false;$('#l-replay').disabled=true;
+  });
+  $('#l-stop').addEventListener('click',p1EndReplay);
+})();
+
+/* ================= panel 2: compare ================= */
+var P2={pre:3000,T:{TON:makeTimer('TON'),TOF:makeTimer('TOF'),RTO:makeTimer('RTO'),TP:makeTimer('TP')},latched:false,held:false,rsHeld:false,hist:[],k:0,carry:0,replay:null,speed:1};
+var P2chart=new Chart($('#c-chart'));
+function p2Reset(){P2.T={TON:makeTimer('TON'),TOF:makeTimer('TOF'),RTO:makeTimer('RTO'),TP:makeTimer('TP')};P2.hist=[];P2.k=0;P2.carry=0;}
+function p2EndReplay(){P2.replay=null;$('#c-stop').disabled=true;$('#c-replay').disabled=false;}
+function p2Step(){
+  var t=P2.k/100,inp,rs;
+  if(P2.replay){inp=inIv(P2.replay.iv,t);rs=inIv(P2.replay.rs,t);if(t>P2.replay.end+0.5)p2EndReplay();}
+  else{inp=P2.latched||P2.held;rs=P2.rsHeld;}
+  var s={t:t,in:inp,rs:rs};
+  ['TON','TOF','RTO','TP'].forEach(function(k){
+    stepTimer(P2.T[k],inp,P2.pre,rs,STEP);
+    s[k.toLowerCase()]=P2.T[k].dn;s[k.toLowerCase()+'A']=P2.T[k].acc;
+  });
+  P2.hist.push(s);P2.k++;trim(P2.hist);
+}
+function p2Advance(ms){P2.carry+=ms;while(P2.carry>=STEP){P2.carry-=STEP;p2Step();}}
+function p2Draw(){
+  var T=P2.T,pre=P2.pre;
+  var on=function(b){return b?'on':'off';};
+  $('#c-status').textContent='Outputs: TON '+on(T.TON.dn)+', TOF '+on(T.TOF.dn)+', RTO/TONR '+on(T.RTO.dn)+', TP '+on(T.TP.dn)+'. Accumulated: TON '+fmtS(T.TON.acc)+', TOF '+fmtS(T.TOF.acc)+', RTO/TONR '+fmtS(T.RTO.acc)+', TP '+fmtS(T.TP.acc)+'.';
+  var lanes=[
+    {key:'in',label:'Input',color:'ink'},
+    {key:'rs',label:'Reset',sub:'RES / R',color:'ink'},
+    {key:'ton',label:'TON',sub:'DN / Q',color:'live',ramp:'TONA',rmax:pre},
+    {key:'tof',label:'TOF',sub:'DN / Q',color:'live',ramp:'TOFA',rmax:pre},
+    {key:'rto',label:'RTO / TONR',sub:'DN / Q',color:'live',ramp:'RTOA',rmax:pre},
+    {key:'tp',label:'TP',sub:'Siemens only',color:'live',ramp:'TPA',rmax:pre}
+  ];
+  /* ramp keys are stored lower-case + 'A' */
+  lanes.forEach(function(l){if(l.ramp)l.ramp=l.key+'A';});
+  P2chart.draw(lanes,P2.hist,P2.k/100,24);
+}
+(function(){
+  toggleButton($('#c-in'),function(){return P2.latched;},function(v){P2.latched=v;},'Input');
+  holdButton($('#c-push'),function(v){P2.held=v;});
+  holdButton($('#c-rs'),function(v){P2.rsHeld=v;});
+  $('#c-pre').addEventListener('input',function(e){P2.pre=Math.round(parseFloat(e.target.value)*1000);$('#c-pre-v').textContent=(P2.pre/1000).toFixed(1)+' s';});
+  $('#c-speed').addEventListener('change',function(e){P2.speed=parseFloat(e.target.value);});
+  $('#c-clear').addEventListener('click',p2Reset);
+  $('#c-replay').addEventListener('click',function(){p2Reset();P2.replay=pattern('ALL',P2.pre/1000);$('#c-stop').disabled=false;$('#c-replay').disabled=true;});
+  $('#c-stop').addEventListener('click',p2EndReplay);
+})();
+
+/* ================= panel 3: break it ================= */
+var P3={mode:'ok',a:false,b:false,j:false,pre:4000,S:{acc:0,dn:false,tt:false,en:false},hist:[],k:0,carry:0};
+var P3chart=new Chart($('#b-chart'));
+function runTON(S,rung,pre,dt){
+  if(rung){S.acc=Math.min(S.acc+dt,Math.max(pre,S.acc));S.dn=S.acc>=pre;S.tt=!S.dn;S.en=true;}
+  else{S.acc=0;S.dn=false;S.tt=false;S.en=false;}
+}
+function tonBox(x,y,tag){
+  return '<rect class="boxr" data-box="1" x="'+x+'" y="'+y+'" width="216" height="96"/>'+
+    '<rect class="hdr" x="'+(x+1)+'" y="'+(y+1)+'" width="214" height="22"/><text class="tb" x="'+(x+12)+'" y="'+(y+17)+'">TON</text>'+
+    '<text class="ts" x="'+(x+12)+'" y="'+(y+42)+'">Timer</text><text class="t" x="'+(x+70)+'" y="'+(y+42)+'">'+tag+'</text>'+
+    '<text class="ts" x="'+(x+12)+'" y="'+(y+64)+'">Preset</text><text class="t" x="'+(x+70)+'" y="'+(y+64)+'" data-t="pre">4000</text>'+
+    '<text class="ts" x="'+(x+12)+'" y="'+(y+86)+'">Accum</text><text class="t" x="'+(x+70)+'" y="'+(y+86)+'" data-t="acc">0</text>';
+}
+function breakScene(mode){
+  var s,H;
+  if(mode==='ok'){
+    H=230;s='<svg viewBox="0 0 760 '+H+'" role="img" aria-label="One timer rung and one output rung">'+rails(H);
+    s+=wire(24,78,100,'rail')+contact(100,78,'Start_A','a')+wire(120,78,262,'a')+tonBox(262,42,'Pump_Tmr');
+    s+=wire(24,190,100,'rail')+contact(100,190,'Pump_Tmr.DN','dn')+wire(120,190,584,'dn')+coil(600,190,'Pump','dn')+wire(612,190,736,'dn');
+  }else if(mode==='two'){
+    H=350;s='<svg viewBox="0 0 760 '+H+'" role="img" aria-label="Two timer rungs sharing one tag">'+rails(H);
+    s+=wire(24,78,100,'rail')+contact(100,78,'Start_A','a')+wire(120,78,262,'a')+tonBox(262,42,'Pump_Tmr');
+    s+=wire(24,198,100,'rail')+contact(100,198,'Start_B','b')+wire(120,198,262,'b')+tonBox(262,162,'Pump_Tmr');
+    s+='<text class="ts" x="490" y="120">same tag, rung order A then B</text>';
+    s+=wire(24,310,100,'rail')+contact(100,310,'Pump_Tmr.DN','dn')+wire(120,310,584,'dn')+coil(600,310,'Pump','dn')+wire(612,310,736,'dn');
+  }else{
+    H=330;s='<svg viewBox="0 0 760 '+H+'" role="img" aria-label="A jump that skips the timer rung">'+rails(H);
+    s+=wire(24,50,100,'rail')+contact(100,50,'Skip_Timer','j')+wire(120,50,500,'j')+
+       '<g data-b="j"><rect class="boxr" x="500" y="32" width="170" height="36"/><text class="tb" x="512" y="55">JMP</text><text class="t" x="560" y="55">Past_Timer</text></g>'+wire(670,50,736,'j');
+    s+=wire(24,170,100,'rail')+contact(100,170,'Start_A','a')+wire(120,170,262,'a')+tonBox(262,134,'Pump_Tmr');
+    s+='<g data-b="skipped"><text class="skipnote" x="490" y="176">rung skipped, tag frozen</text></g>';
+    s+='<text class="ts" x="40" y="252">LBL Past_Timer</text>';
+    s+=wire(24,290,100,'rail')+contact(100,290,'Pump_Tmr.DN','dn')+wire(120,290,584,'dn')+coil(600,290,'Pump','dn')+wire(612,290,736,'dn');
+  }
+  return s+'</svg>';
+}
+function p3Build(){
+  $('#b-svg').innerHTML=breakScene(P3.mode);
+  $('#b-mem').innerHTML=memRows([['.PRE','pre',1],['.ACC','acc',1],['.EN','en'],['.TT','tt'],['.DN','dn']],'Pump_Tmr (TIMER)');
+  $('#b-b-grp').hidden=P3.mode!=='two';
+  $('#b-j-grp').hidden=P3.mode!=='jmp';
+  p3Clear();
+}
+function p3Clear(){P3.S={acc:0,dn:false,tt:false,en:false};P3.hist=[];P3.k=0;P3.carry=0;}
+function p3Step(){
+  var t=P3.k/100,S=P3.S,skip=(P3.mode==='jmp'&&P3.j);
+  if(!skip){runTON(S,P3.a,P3.pre,STEP);if(P3.mode==='two')runTON(S,P3.b,P3.pre,STEP);}
+  P3.hist.push({t:t,a:P3.a,b:P3.mode==='two'&&P3.b,j:skip,acc:S.acc,dn:S.dn});
+  P3.k++;trim(P3.hist);
+}
+function p3Advance(ms){P3.carry+=ms;while(P3.carry>=STEP){P3.carry-=STEP;p3Step();}}
+function p3Status(){
+  var S=P3.S,pre=P3.pre,m=P3.mode;
+  if(m==='two'){
+    if(P3.a&&P3.b)return 'Both rungs add time on every scan, so .ACC climbs at double speed and .DN arrives in half the preset.';
+    if(P3.a)return 'Rung B runs after rung A and clears the shared tag, so .ACC never leaves zero while only Start A is on. The pump never starts.';
+    if(P3.b)return 'Rung A runs first and clears the tag, then rung B adds one scan of time. .ACC sits near zero and .DN never comes.';
+    return 'Both rungs are false. Turn on Start A, then Start B, and watch the same accumulator behave three different ways.';
+  }
+  if(m==='jmp'){
+    if(P3.j){
+      var extra=(!P3.a&&S.dn)?' Start A is off and the pump is still running.':'';
+      return 'The jump skips the timer rung. The tag keeps what it held when the jump started: .ACC '+Math.round(S.acc)+' ms, .DN '+(S.dn?'true':'false')+'.'+extra;
+    }
+    return P3.a?(S.dn?'.DN is true and the pump runs.':'Timing toward '+fmtS(pre)+'.'):'Start A is off. Run the timer to done, then switch the jump on and drop Start A.';
+  }
+  if(P3.a&&!S.dn)return 'Timing toward '+fmtS(pre)+'. One rung, one tag: .ACC climbs at the right speed.';
+  if(P3.a&&S.dn)return '.DN is true and the pump runs for as long as Start A stays on.';
+  return 'Start A is off, so the timer is cleared. This is the healthy case; switch the program to see it break.';
+}
+function p3Draw(){
+  var S=P3.S,pre=P3.pre,m=P3.mode,t=P3.k/100;
+  var state={rail:true,a:P3.a,b:P3.b,j:P3.j,dn:S.dn,skipped:m==='jmp'&&P3.j,timing:S.tt&&!(m==='jmp'&&P3.j)};
+  updateScene($('#b-svg'),state,{pre:String(pre),acc:String(Math.round(S.acc))});
+  updateMem($('#b-mem'),{en:S.en,tt:S.tt,dn:S.dn},{pre:pre+' ms',acc:Math.round(S.acc)+' ms'});
+  $('#b-status').textContent=p3Status();
+  var lanes=[{key:'a',label:'Start A',color:'ink'}];
+  if(m==='two')lanes.push({key:'b',label:'Start B',color:'ink'});
+  if(m==='jmp')lanes.push({key:'j',label:'Jump',color:'ink'});
+  lanes.push({key:'acc',kind:'a',label:'.ACC',sub:'ms',ymax:pre*1.2,ref:pre,refLabel:'PRE'});
+  lanes.push({key:'dn',label:'.DN',sub:'Pump',color:'live'});
+  P3chart.draw(lanes,P3.hist,t,24);
+}
+(function(){
+  $('#b-mode').addEventListener('click',function(e){
+    var b=e.target.closest('button');if(!b)return;
+    P3.mode=b.getAttribute('data-m');
+    $$('#b-mode button').forEach(function(x){x.setAttribute('aria-pressed',String(x===b));});
+    P3.a=false;P3.b=false;P3.j=false;
+    [['#b-a','Start A'],['#b-b','Start B'],['#b-j','Jump']].forEach(function(p){var el=$(p[0]);el.setAttribute('aria-pressed','false');el.textContent=p[1]+': OFF';});
+    p3Build();
+  });
+  toggleButton($('#b-a'),function(){return P3.a;},function(v){P3.a=v;},'Start A');
+  toggleButton($('#b-b'),function(){return P3.b;},function(v){P3.b=v;},'Start B');
+  toggleButton($('#b-j'),function(){return P3.j;},function(v){P3.j=v;},'Jump');
+  $('#b-pre').addEventListener('input',function(e){P3.pre=Math.round(parseFloat(e.target.value)*1000);$('#b-pre-v').textContent=(P3.pre/1000).toFixed(1)+' s';});
+  $('#b-clear').addEventListener('click',p3Clear);
+})();
+
+/* ================= panel 4: pick the timer ================= */
+function ok(t){return {ok:true,text:t};}
+function no(t){return {ok:false,text:t};}
+function f1(x){return x.toFixed(1);}
+function edges(h,key){
+  var r=[],fl=[];
+  for(var i=1;i<h.length;i++){
+    if(!h[i-1][key]&&h[i][key])r.push(h[i].t);
+    if(h[i-1][key]&&!h[i][key])fl.push(h[i].t);
+  }
+  return {rise:r,fall:fl,endHigh:!!h[h.length-1][key]};
+}
+var SCEN=[
+ {id:'horn',name:'Horn before the conveyor',dur:22,stim:[[1,14]],
+  spec:'Run comes on at 1 s and the horn sounds at once. The conveyor must start between 3 and 8 seconds later, and stop as soon as Run drops at 14 s.',
+  lanes:[{key:'in',label:'Run',color:'ink'},{key:'in',label:'Horn',color:'live'}],outLabel:'Conveyor',
+  check:function(h){
+    var e=edges(h,'q'),r=[];
+    if(!e.rise.length){r.push(no('The conveyor never started.'));return r;}
+    var d=e.rise[0]-1;
+    if(d<2.99)r.push(no('The conveyor started '+f1(d)+' s after the horn. The spec needs at least 3 s of warning.'));
+    else if(d>8.01)r.push(no('The conveyor started '+f1(d)+' s after the horn. The limit is 8 s.'));
+    else r.push(ok('The conveyor started '+f1(d)+' s after the horn.'));
+    if(e.endHigh)r.push(no('The conveyor was still running long after Run dropped.'));
+    else{
+      var lag=e.fall[e.fall.length-1]-14;
+      if(lag>0.25)r.push(no('The conveyor ran on for '+f1(lag)+' s after Run dropped.'));
+      else if(lag<-0.25)r.push(no('The conveyor stopped '+f1(-lag)+' s before Run dropped.'));
+      else r.push(ok('The conveyor stopped as soon as Run dropped.'));
+    }
+    return r;}},
+ {id:'fan',name:'Cooling fan run-on',dur:24,stim:[[1,9]],
+  spec:'The furnace runs from 1 s to 9 s. The fan should start with the furnace and keep running for 4 to 8 seconds after the furnace shuts off.',
+  lanes:[{key:'in',label:'Furnace',color:'ink'}],outLabel:'Fan',
+  check:function(h){
+    var e=edges(h,'q'),r=[];
+    if(!e.rise.length){r.push(no('The fan never started.'));return r;}
+    var d=e.rise[0]-1;
+    r.push(d<=0.25?ok('The fan started with the furnace.'):no('The fan started '+f1(d)+' s after the furnace. It should start with it.'));
+    if(e.endHigh){r.push(no('The fan never stopped.'));return r;}
+    var lag=e.fall[e.fall.length-1]-9;
+    if(lag<3.99)r.push(no('The fan stopped '+f1(Math.max(lag,0))+' s after the furnace shut off. It needs to run on for at least 4 s.'));
+    else if(lag>8.01)r.push(no('The fan ran on for '+f1(lag)+' s. The limit is 8 s.'));
+    else r.push(ok('The fan ran on for '+f1(lag)+' s after the furnace shut off.'));
+    return r;}},
+ {id:'pulse',name:'Reject solenoid',dur:18,stim:[[1,6],[9,9.4]],
+  spec:'Two parts pass a photoeye. The first blocks it for 5 seconds and the second for only 0.4 seconds. Each part must get exactly one reject pulse, between 2 and 3 seconds long.',
+  lanes:[{key:'in',label:'Photoeye',color:'ink'}],outLabel:'Solenoid',
+  check:function(h){
+    var e=edges(h,'q'),r=[],end=h[h.length-1].t;
+    if(!e.rise.length){r.push(no('The solenoid never fired. Two parts passed.'));return r;}
+    if(e.rise.length!==2)r.push(no('The solenoid fired '+e.rise.length+' time'+(e.rise.length>1?'s':'')+' for two parts.'));
+    e.rise.forEach(function(t0,i){
+      var t1=e.fall[i]!=null?e.fall[i]:end,w=t1-t0;
+      r.push((w>=1.98&&w<=3.02)?ok('Pulse '+(i+1)+' lasted '+f1(w)+' s.'):no('Pulse '+(i+1)+' lasted '+f1(w)+' s. It must be 2 to 3 s.'));
+    });
+    return r;}},
+ {id:'hours',name:'Run-hours service lamp',dur:18,stim:[[0.5,3.5],[5,8.5],[10,13]],
+  spec:'A compressor runs three times, for 3 s, 3.5 s, and 3 s. The service lamp should light when the total run time reaches 8 seconds, which happens at 11.5 s, and stay lit.',
+  lanes:[{key:'in',label:'Motor',color:'ink'}],outLabel:'Service lamp',
+  check:function(h){
+    var e=edges(h,'q'),r=[];
+    if(!e.rise.length){r.push(no('The lamp never lit. Each run ended before the preset and this timer forgot its time at every stop.'));return r;}
+    var t0=e.rise[0];
+    r.push(Math.abs(t0-11.5)<=0.55?ok('The lamp lit at '+f1(t0)+' s.'):no('The lamp lit at '+f1(t0)+' s. Total run time reached 8 s at 11.5 s.'));
+    r.push(e.endHigh?ok('The lamp stayed lit.'):no('The lamp went out again.'));
+    return r;}},
+ {id:'lowp',name:'Low-pressure alarm',dur:28,stim:[[1,4],[10,11],[15,23]],
+  spec:'Pressure is low for 3 seconds while the pump starts, which is normal. It dips again for 1 second at 10 s, a blip. At 15 s it goes low for 8 seconds, a real fault. The alarm must ignore the first two, and sound once the fault has lasted at least 4 seconds but before it ends.',
+  lanes:[{key:'in',label:'Low pressure',color:'ink'}],outLabel:'Alarm',
+  check:function(h){
+    var e=edges(h,'q'),r=[];
+    var early=e.rise.filter(function(t){return t<14;});
+    if(early.length)r.push(no('The alarm sounded at '+f1(early[0])+' s, before the real fault.'));
+    else r.push(ok('No false alarm at startup or on the blip.'));
+    var real=e.rise.filter(function(t){return t>=15&&t<=23.01;});
+    if(real.length){
+      var d=real[0]-15;
+      r.push((d>=3.99&&d<7.99)?ok('The alarm sounded '+f1(d)+' s into the fault.'):no('The alarm sounded '+f1(d)+' s into the fault. It should come between 4 s and 8 s in.'));
+    }else r.push(no('The alarm did not sound during the real fault.'));
+    return r;}}
+];
+function simulate(type,pre,sc){
+  var T=makeTimer(type),h=[],n=Math.round(sc.dur*100),p=Math.round(pre*1000);
+  for(var k=0;k<=n;k++){
+    var t=k/100,inp=inIv(sc.stim,t);
+    stepTimer(T,inp,p,false,STEP);
+    h.push({t:t,in:inp,q:T.dn,acc:T.acc});
+  }
+  return h;
+}
+var P4={sc:0,type:'TON',pre:4,speed:4,run:null,res:null};
+var P4chart=new Chart($('#k-chart'));
+function p4Reset(){P4.run=null;P4.res=null;$('#k-res').innerHTML='';$('#k-final').hidden=true;}
+function p4Build(){
+  var host=$('#k-scn');host.innerHTML='';
+  SCEN.forEach(function(s,i){
+    var b=document.createElement('button');b.textContent=s.name;b.setAttribute('data-i',i);b.setAttribute('aria-pressed',String(i===P4.sc));host.appendChild(b);
+  });
+  $('#k-spec').textContent=SCEN[P4.sc].spec;
+  p4Reset();
+}
+function p4Lanes(){
+  var sc=SCEN[P4.sc],lanes=sc.lanes.map(function(l){return {key:l.key,label:l.label,color:l.color};});
+  lanes.push({key:'q',label:sc.outLabel,sub:'timer output',color:'live',ramp:'acc',rmax:P4.pre*1000});
+  return lanes;
+}
+function p4Advance(dt){
+  var r=P4.run;if(!r||r.done)return;
+  r.t+=dt*P4.speed/1000;
+  if(r.t>=r.dur){r.t=r.dur;r.done=true;p4Finish();}
+}
+function p4Finish(){
+  var sc=SCEN[P4.sc],res=sc.check(P4.run.h);
+  var ul=$('#k-res');ul.innerHTML='';
+  res.forEach(function(x){
+    var li=document.createElement('li');li.className=x.ok?'ok':'no';
+    li.innerHTML='<b>'+(x.ok?'PASS':'FAIL')+'</b><span></span>';$('span',li).textContent=x.text;ul.appendChild(li);
+  });
+  var all=res.every(function(x){return x.ok;}),fin=$('#k-final');
+  fin.hidden=false;fin.className='final '+(all?'ok':'no');
+  var txt=all?'This timer and preset meet the spec.':'This choice does not meet the spec. Try another timer or preset.';
+  if(P4.type==='TP')txt+=' TP exists on the Siemens side only. On a CompactLogix the same behavior comes from a seal circuit started by a one-shot and broken by a TON.';
+  fin.textContent=txt;
+}
+function p4Draw(){
+  var sc=SCEN[P4.sc],r=P4.run,h=r?r.h:[],t=r?r.t:0;
+  P4chart.draw(p4Lanes(),h,t,sc.dur);
+}
+(function(){
+  $('#k-scn').addEventListener('click',function(e){
+    var b=e.target.closest('button');if(!b)return;
+    P4.sc=parseInt(b.getAttribute('data-i'),10);
+    $$('#k-scn button').forEach(function(x){x.setAttribute('aria-pressed',String(x===b));});
+    $('#k-spec').textContent=SCEN[P4.sc].spec;p4Reset();
+  });
+  $('#k-type').addEventListener('click',function(e){
+    var b=e.target.closest('button');if(!b)return;
+    P4.type=b.getAttribute('data-t');
+    $$('#k-type button').forEach(function(x){x.setAttribute('aria-pressed',String(x===b));});p4Reset();
+  });
+  $('#k-pre').addEventListener('input',function(e){P4.pre=parseFloat(e.target.value);$('#k-pre-v').textContent=P4.pre.toFixed(1)+' s';p4Reset();});
+  $('#k-speed').addEventListener('change',function(e){P4.speed=parseFloat(e.target.value);});
+  $('#k-run').addEventListener('click',function(){
+    p4Reset();var sc=SCEN[P4.sc];
+    P4.run={h:simulate(P4.type,P4.pre,sc),t:0,dur:sc.dur,done:false};
+  });
+})();
+
+/* ================= tabs and loop ================= */
+var IDS=['live','compare','break','pick'],active='live';
+function setTab(id){
+  if(IDS.indexOf(id)<0)id='live';
+  active=id;
+  $$('[data-tab]').forEach(function(b){b.setAttribute('aria-selected',String(b.getAttribute('data-tab')===id));});
+  IDS.forEach(function(k){$('#p-'+k).hidden=(k!==id);});
+  try{history.replaceState(null,'','#'+id);}catch(e){}
+}
+$$('[data-tab]').forEach(function(b){b.addEventListener('click',function(){setTab(b.getAttribute('data-tab'));});});
+var last=0;
+function frame(ts){
+  var dt=last?Math.min(60,ts-last):16;last=ts;
+  if(active==='live'){p1Advance(dt*P1.speed);p1Draw();}
+  else if(active==='compare'){p2Advance(dt*P2.speed);p2Draw();}
+  else if(active==='break'){p3Advance(dt);p3Draw();}
+  else{p4Advance(dt);p4Draw();}
+  requestAnimationFrame(frame);
+}
+p1Build();p3Build();p4Build();
+setTab((location.hash||'').replace('#',''));
+window.__timerLab={stepTimer:stepTimer,makeTimer:makeTimer,simulate:simulate,SCEN:SCEN,pattern:pattern,P1:P1,P2:P2,P3:P3,P4:P4,
+  p1Advance:p1Advance,p2Advance:p2Advance,p3Advance:p3Advance};
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

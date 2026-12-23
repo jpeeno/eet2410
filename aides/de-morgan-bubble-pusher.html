@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>De Morgan Bubble-Pusher</title>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+  :root{
+    --ground:#EDEFEE; --panel:#FAFBFA; --ink:#14181D; --soft:#5A646B;
+    --rule:#C6CFD2; --rule-soft:#DFE5E6;
+    --live:#C87A00; --live-soft:#F6E6C8; --dead:#98A2A8;
+    --fault:#6E2F2A; --fault-soft:#F2E6E3;
+    --shadow:0 1px 0 rgba(20,24,29,.05), 0 8px 24px -18px rgba(20,24,29,.5);
+  }
+  @media (prefers-color-scheme: dark){
+    :root:not([data-theme="light"]){
+      --ground:#14181A; --panel:#1C2124; --ink:#E7ECEC; --soft:#98A3A8;
+      --rule:#394246; --rule-soft:#2A3134;
+      --live:#F0A63A; --live-soft:#3A2C12; --dead:#5C666B;
+      --fault:#E08C82; --fault-soft:#3A2320;
+      --shadow:0 1px 0 rgba(0,0,0,.3), 0 8px 24px -18px #000;
+    }
+  }
+  :root[data-theme="dark"]{
+    --ground:#14181A; --panel:#1C2124; --ink:#E7ECEC; --soft:#98A3A8;
+    --rule:#394246; --rule-soft:#2A3134;
+    --live:#F0A63A; --live-soft:#3A2C12; --dead:#5C666B;
+    --fault:#E08C82; --fault-soft:#3A2320;
+    --shadow:0 1px 0 rgba(0,0,0,.3), 0 8px 24px -18px #000;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--ground);color:var(--ink);
+       font-family:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+       font-size:16px;line-height:1.6;-webkit-font-smoothing:antialiased;
+       -webkit-text-size-adjust:100%;text-size-adjust:100%}
+  .wrap{max-width:1000px;margin:0 auto;padding:2.5rem 1.25rem 5rem}
+  .eyebrow{font-family:"Barlow Semi Condensed",sans-serif;font-weight:600;
+           text-transform:uppercase;letter-spacing:.14em;font-size:.8rem;color:var(--soft);margin:0 0 .4rem}
+  h1{font-family:"Barlow Semi Condensed",sans-serif;font-weight:700;font-size:2.9rem;
+     line-height:1.05;margin:0 0 .6rem;letter-spacing:-.01em;text-wrap:balance}
+  .lede{max-width:64ch;color:var(--soft);margin:0 0 2.5rem}
+  .station{background:var(--panel);border:1px solid var(--rule);border-radius:4px;
+           box-shadow:var(--shadow);margin:0 0 1.75rem;overflow:hidden}
+  .station > header{display:flex;align-items:baseline;gap:.9rem;padding:1rem 1.35rem;
+                    border-bottom:1px solid var(--rule-soft);flex-wrap:wrap}
+  .num{font-family:"IBM Plex Mono",monospace;font-size:.85rem;font-weight:600;color:var(--live);
+       letter-spacing:.06em}
+  .station h2{font-family:"Barlow Semi Condensed",sans-serif;font-weight:600;font-size:1.5rem;
+              margin:0;letter-spacing:.01em}
+  .station .sub{margin-left:auto;font-size:.85rem;color:var(--soft);text-align:right}
+  .body{padding:1.35rem}
+  .stage{width:100%;overflow-x:auto;background:var(--panel);border-radius:3px}
+  svg{display:block;margin:0 auto;max-width:100%;height:auto}
+  .controls{display:flex;flex-wrap:wrap;gap:.6rem;align-items:center;margin:1.1rem 0 0;
+            padding-top:1.1rem;border-top:1px solid var(--rule-soft)}
+  button{font-family:"Barlow Semi Condensed",sans-serif;font-weight:600;font-size:.95rem;
+         letter-spacing:.05em;text-transform:uppercase;cursor:pointer;
+         background:var(--panel);color:var(--ink);border:1.5px solid var(--rule);
+         border-radius:3px;padding:.5rem 1rem;transition:background .12s,border-color .12s}
+  button:hover{border-color:var(--live)}
+  button:focus-visible{outline:2px solid var(--live);outline-offset:2px}
+  button[aria-pressed="true"]{background:var(--live-soft);border-color:var(--live);color:var(--ink)}
+  .hint{font-size:.9rem;color:var(--soft);margin:.9rem 0 0;max-width:68ch}
+  .exprline{font-family:"IBM Plex Mono",monospace;font-size:1.05rem;margin:1rem 0 0;
+            display:flex;flex-wrap:wrap;gap:.6rem;align-items:baseline}
+  .exprline .tag{font-family:"Barlow Semi Condensed",sans-serif;font-weight:600;font-size:.72rem;
+                 letter-spacing:.1em;text-transform:uppercase;color:var(--soft)}
+  .exprline .val{font-weight:600}
+  .exprline .val.on{color:var(--live)}
+  .verdict{margin:1rem 0 0;padding:.85rem 1rem;border-left:3px solid var(--rule);
+           background:var(--ground);border-radius:0 3px 3px 0;font-size:.95rem}
+  .verdict.good{border-left-color:var(--live)}
+  .verdict.bad{border-left-color:var(--fault);color:var(--fault)}
+  table.truth{width:100%;max-width:420px;border-collapse:collapse;margin:1.1rem 0 0;
+              font-family:"IBM Plex Mono",monospace;font-size:.88rem}
+  table.truth th,table.truth td{padding:.4rem .65rem;text-align:center;border-bottom:1px solid var(--rule-soft)}
+  table.truth th{font-family:"Barlow Semi Condensed",sans-serif;text-transform:uppercase;
+                 letter-spacing:.08em;font-size:.7rem;color:var(--soft);font-weight:600}
+  table.truth tr.current{background:var(--live-soft)}
+  footer{margin-top:2.5rem;padding-top:1.25rem;border-top:1px solid var(--rule);
+         font-size:.85rem;color:var(--soft);max-width:68ch}
+  .wire{stroke:var(--dead);stroke-width:3;fill:none;transition:stroke .16s}
+  .wire.hot{stroke:var(--live)}
+  .part{stroke:var(--ink);fill:none;stroke-width:2}
+  .fill{fill:var(--panel);stroke:var(--ink);stroke-width:2}
+  .lbl{font-family:"Barlow Semi Condensed",sans-serif;font-size:14px;font-weight:600;fill:var(--ink)}
+  .tiny{font-family:"IBM Plex Mono",monospace;font-size:12px;fill:var(--soft)}
+  .lamp{fill:var(--panel);stroke:var(--ink);stroke-width:2;transition:fill .16s}
+  .lamp.on{fill:var(--live)}
+  .gate{fill:var(--panel);stroke:var(--ink);stroke-width:2}
+  .beforeShape{opacity:1;transition:opacity .3s ease .15s}
+  svg.pushed .beforeShape{opacity:0}
+  .afterShape{opacity:0;transition:opacity .3s ease .15s}
+  svg.pushed .afterShape{opacity:1}
+  .bubbleOut{transform-box:view-box;transform:translate(0px,0px);opacity:1;
+             transition:transform .5s ease, opacity .45s ease .3s}
+  svg.pushed .bubbleOut{transform:translate(-136px,0px);opacity:0}
+  .bubbleIn{opacity:0;transition:opacity .35s ease .32s}
+  svg.pushed .bubbleIn{opacity:1}
+  @media (prefers-reduced-motion:reduce){
+    .beforeShape,.afterShape,.bubbleOut,.bubbleIn{transition:none}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <p class="eyebrow">EET 2410 &middot; Mechatronics I</p>
+  <h1>De Morgan Bubble-Pusher</h1>
+  <p class="lede">De Morgan's theorem is not a fact to memorize, it is something that happens to a gate
+    diagram. Push the inversion bubble through and two things happen at once: the gate flips shape, AND
+    becomes OR or OR becomes AND, and the bubble moves from the output to every input. Toggle A and B and
+    the two forms never disagree, on any combination.</p>
+
+  <!-- 01 -->
+  <section class="station">
+    <header>
+      <span class="num">01</span>
+      <h2>NOT (A OR B): the Done/Ready move</h2>
+      <span class="sub">De Morgan's first form</span>
+    </header>
+    <div class="body">
+      <div class="stage">
+        <svg id="sv1" viewBox="0 0 640 260" role="img" aria-label="An OR gate with an output bubble, and the equivalent AND gate with two input bubbles">
+          <!-- input A -->
+          <circle id="sv1lampA" class="lamp" cx="44" cy="90" r="9"/>
+          <text x="44" y="66" text-anchor="middle" class="lbl">A</text>
+          <path id="sv1wAraw" class="wire" d="M60,90 H180"/>
+          <circle id="sv1bubA" class="bubbleIn" cx="195" cy="90" r="6" fill="var(--panel)" stroke="var(--ink)" stroke-width="2"/>
+          <path id="sv1wApost" class="wire" d="M201,90 H220"/>
+
+          <!-- input B -->
+          <circle id="sv1lampB" class="lamp" cx="44" cy="170" r="9"/>
+          <text x="44" y="194" text-anchor="middle" class="lbl">B</text>
+          <path id="sv1wBraw" class="wire" d="M60,170 H180"/>
+          <circle id="sv1bubB" class="bubbleIn" cx="195" cy="170" r="6" fill="var(--panel)" stroke="var(--ink)" stroke-width="2"/>
+          <path id="sv1wBpost" class="wire" d="M201,170 H220"/>
+
+          <!-- gates: OR is the "before" shape, AND is "after" -->
+          <path class="gate beforeShape" d="M220,70 Q260,130 220,190 Q300,180 340,130 Q300,80 220,70 Z"/>
+          <text class="tiny beforeShape" x="255" y="134" text-anchor="middle">OR</text>
+          <path class="gate afterShape" d="M220,70 H280 A60,60 0 0 1 280,190 H220 Z"/>
+          <text class="tiny afterShape" x="255" y="134" text-anchor="middle">AND</text>
+
+          <!-- output -->
+          <path id="sv1outpre" class="wire" d="M340,130 H352"/>
+          <circle id="sv1bubOut" class="bubbleOut" cx="360" cy="130" r="8" fill="var(--panel)" stroke="var(--ink)" stroke-width="2"/>
+          <path id="sv1outpost" class="wire" d="M368,130 H430"/>
+          <circle id="sv1lampY" class="lamp" cx="430" cy="130" r="9"/>
+          <text x="430" y="106" text-anchor="middle" class="lbl">Y</text>
+        </svg>
+      </div>
+      <div class="controls">
+        <button id="sv1btnA" aria-pressed="false">A: 0</button>
+        <button id="sv1btnB" aria-pressed="false">B: 0</button>
+        <button id="sv1push" aria-pressed="false">Push the bubble through</button>
+      </div>
+      <div class="exprline"><span class="tag">Shown</span><span id="sv1expr" class="val">NOT (A OR B)</span></div>
+      <table class="truth" id="sv1truth">
+        <thead><tr><th>A</th><th>B</th><th>NOT (A OR B)</th><th>(NOT A) AND (NOT B)</th></tr></thead>
+        <tbody>
+          <tr data-a="0" data-b="0"><td>0</td><td>0</td><td>1</td><td>1</td></tr>
+          <tr data-a="0" data-b="1"><td>0</td><td>1</td><td>0</td><td>0</td></tr>
+          <tr data-a="1" data-b="0"><td>1</td><td>0</td><td>0</td><td>0</td></tr>
+          <tr data-a="1" data-b="1"><td>1</td><td>1</td><td>0</td><td>0</td></tr>
+        </tbody>
+      </table>
+      <p class="hint">This is the exact move tonight's notes use on the Done/Ready light: written negative
+        first as <code>NOT L1 = V-2 OR HalfLevel OR V-1</code>, then flipped with De Morgan into
+        <code>L1 = NOT V-2 AND NOT HalfLevel AND NOT V-1</code>. Same two inputs here, same theorem, small
+        enough to watch happen.</p>
+    </div>
+  </section>
+
+  <!-- 02 -->
+  <section class="station">
+    <header>
+      <span class="num">02</span>
+      <h2>NOT (A AND B): the other direction</h2>
+      <span class="sub">De Morgan's second form</span>
+    </header>
+    <div class="body">
+      <div class="stage">
+        <svg id="sv2" viewBox="0 0 640 260" role="img" aria-label="An AND gate with an output bubble, and the equivalent OR gate with two input bubbles">
+          <circle id="sv2lampA" class="lamp" cx="44" cy="90" r="9"/>
+          <text x="44" y="66" text-anchor="middle" class="lbl">A</text>
+          <path id="sv2wAraw" class="wire" d="M60,90 H180"/>
+          <circle id="sv2bubA" class="bubbleIn" cx="195" cy="90" r="6" fill="var(--panel)" stroke="var(--ink)" stroke-width="2"/>
+          <path id="sv2wApost" class="wire" d="M201,90 H220"/>
+
+          <circle id="sv2lampB" class="lamp" cx="44" cy="170" r="9"/>
+          <text x="44" y="194" text-anchor="middle" class="lbl">B</text>
+          <path id="sv2wBraw" class="wire" d="M60,170 H180"/>
+          <circle id="sv2bubB" class="bubbleIn" cx="195" cy="170" r="6" fill="var(--panel)" stroke="var(--ink)" stroke-width="2"/>
+          <path id="sv2wBpost" class="wire" d="M201,170 H220"/>
+
+          <!-- gates: AND is the "before" shape, OR is "after" -->
+          <path class="gate beforeShape" d="M220,70 H280 A60,60 0 0 1 280,190 H220 Z"/>
+          <text class="tiny beforeShape" x="255" y="134" text-anchor="middle">AND</text>
+          <path class="gate afterShape" d="M220,70 Q260,130 220,190 Q300,180 340,130 Q300,80 220,70 Z"/>
+          <text class="tiny afterShape" x="255" y="134" text-anchor="middle">OR</text>
+
+          <path id="sv2outpre" class="wire" d="M340,130 H352"/>
+          <circle id="sv2bubOut" class="bubbleOut" cx="360" cy="130" r="8" fill="var(--panel)" stroke="var(--ink)" stroke-width="2"/>
+          <path id="sv2outpost" class="wire" d="M368,130 H430"/>
+          <circle id="sv2lampY" class="lamp" cx="430" cy="130" r="9"/>
+          <text x="430" y="106" text-anchor="middle" class="lbl">Y</text>
+        </svg>
+      </div>
+      <div class="controls">
+        <button id="sv2btnA" aria-pressed="false">A: 0</button>
+        <button id="sv2btnB" aria-pressed="false">B: 0</button>
+        <button id="sv2push" aria-pressed="false">Push the bubble through</button>
+      </div>
+      <div class="exprline"><span class="tag">Shown</span><span id="sv2expr" class="val">NOT (A AND B)</span></div>
+      <table class="truth" id="sv2truth">
+        <thead><tr><th>A</th><th>B</th><th>NOT (A AND B)</th><th>(NOT A) OR (NOT B)</th></tr></thead>
+        <tbody>
+          <tr data-a="0" data-b="0"><td>0</td><td>0</td><td>1</td><td>1</td></tr>
+          <tr data-a="0" data-b="1"><td>0</td><td>1</td><td>1</td><td>1</td></tr>
+          <tr data-a="1" data-b="0"><td>1</td><td>0</td><td>1</td><td>1</td></tr>
+          <tr data-a="1" data-b="1"><td>1</td><td>1</td><td>0</td><td>0</td></tr>
+        </tbody>
+      </table>
+      <p class="hint">This is the form tonight's notes use on a rung of series contacts: invert the whole
+        thing at once and every AND becomes an OR, every variable gets a bubble, and every OR becomes an
+        AND if you started the other way. Try both stations enough times and the pattern stops being
+        something you look up.</p>
+    </div>
+  </section>
+
+  <!-- 03 -->
+  <section class="station">
+    <header>
+      <span class="num">03</span>
+      <h2>Same theorem, on an actual rung</h2>
+      <span class="sub">Series NO contacts vs. parallel NC contacts</span>
+    </header>
+    <div class="body">
+      <div class="stage">
+        <svg id="sv3" viewBox="0 0 640 280" role="img" aria-label="Two ladder rungs: series normally open contacts A and B feeding coil Y1, and parallel normally closed contacts A and B feeding coil Y2">
+          <line x1="50" y1="30" x2="50" y2="256" stroke="var(--ink)" stroke-width="3"/>
+          <line x1="592" y1="30" x2="592" y2="256" stroke="var(--ink)" stroke-width="3"/>
+          <text x="50" y="20" text-anchor="middle" class="lbl">L1</text>
+          <text x="592" y="20" text-anchor="middle" class="lbl">L2</text>
+
+          <!-- rung 1: series NO, NO -->
+          <path class="wire hot" d="M50,80 H140"/>
+          <g class="part"><line x1="140" y1="62" x2="140" y2="98"/><line x1="176" y1="62" x2="176" y2="98"/></g>
+          <text x="158" y="56" text-anchor="middle" class="lbl">A</text>
+          <path id="sv3wA1" class="wire" d="M176,80 H260"/>
+          <g class="part"><line x1="260" y1="62" x2="260" y2="98"/><line x1="296" y1="62" x2="296" y2="98"/></g>
+          <text x="278" y="56" text-anchor="middle" class="lbl">B</text>
+          <path id="sv3wB1" class="wire" d="M296,80 H436"/>
+          <path id="sv3coil1" d="M436,80 a17,17 0 0 1 34,0 M436,80 a17,17 0 0 0 34,0" fill="none" stroke="var(--dead)" stroke-width="3"/>
+          <text x="453" y="56" text-anchor="middle" class="lbl">Y1</text>
+          <path id="sv3wOut1" class="wire" d="M470,80 H592"/>
+          <text x="453" y="106" text-anchor="middle" class="tiny">A AND B</text>
+
+          <!-- rung 2: parallel NC, NC -->
+          <path class="wire hot" d="M50,190 H140"/>
+          <line x1="140" y1="160" x2="140" y2="220" stroke="var(--ink)" stroke-width="3"/>
+          <path class="wire hot" d="M140,160 H180"/>
+          <g class="part"><line x1="180" y1="142" x2="180" y2="178"/><line x1="216" y1="142" x2="216" y2="178"/></g>
+          <line x1="176" y1="180" x2="220" y2="140" class="part" stroke-width="2.5"/>
+          <text x="198" y="128" text-anchor="middle" class="lbl">A</text>
+          <text x="198" y="196" text-anchor="middle" class="tiny">NC</text>
+          <path id="sv3branchA" class="wire" d="M216,160 H340"/>
+
+          <path class="wire hot" d="M140,220 H180"/>
+          <g class="part"><line x1="180" y1="202" x2="180" y2="238"/><line x1="216" y1="202" x2="216" y2="238"/></g>
+          <line x1="176" y1="240" x2="220" y2="200" class="part" stroke-width="2.5"/>
+          <text x="198" y="256" text-anchor="middle" class="lbl">B</text>
+          <text x="198" y="272" text-anchor="middle" class="tiny">NC</text>
+          <path id="sv3branchB" class="wire" d="M216,220 H340"/>
+
+          <line x1="340" y1="160" x2="340" y2="220" stroke="var(--ink)" stroke-width="3"/>
+          <path id="sv3wOut2pre" class="wire" d="M340,190 H436"/>
+          <path id="sv3coil2" d="M436,190 a17,17 0 0 1 34,0 M436,190 a17,17 0 0 0 34,0" fill="none" stroke="var(--dead)" stroke-width="3"/>
+          <text x="453" y="166" text-anchor="middle" class="lbl">Y2</text>
+          <path id="sv3wOut2" class="wire" d="M470,190 H592"/>
+          <text x="453" y="216" text-anchor="middle" class="tiny">NOT A OR NOT B</text>
+        </svg>
+      </div>
+      <div class="controls">
+        <button id="sv3btnA" aria-pressed="false">A: 0</button>
+        <button id="sv3btnB" aria-pressed="false">B: 0</button>
+      </div>
+      <div class="verdict" id="sv3verdict">Both rungs are real, ordinary ladder logic, nothing exotic in
+        either one. Toggle A and B and watch them stay exact opposites.</div>
+      <p class="hint">Rung 1 is the plain series AND you already know. Rung 2 is what De Morgan says its
+        complement looks like when you build it the way a panel actually gets wired: two normally closed
+        contacts in parallel, no special negate instruction needed anywhere. This is the same move behind
+        wiring the Juice Condenser's High Level switch normally closed, a permissive rung and its fault
+        rung are frequently exact complements built this way from the same field contacts.</p>
+    </div>
+  </section>
+
+  <footer>
+    Built for EET 2410 Mechatronics I, University of Toledo. Gate shapes and rung conventions follow
+    Chapter 5 of the Hybrid Text. Companion to session 6, Boolean algebra and the engineering process.
+  </footer>
+</div>
+
+<script>
+(function(){
+  var $=function(id){return document.getElementById(id)};
+
+  function makeGateStation(svgId, law){
+    var st={A:0,B:0,pushed:false};
+    function update(){
+      var a=st.A, b=st.B;
+      var rawGate = law==='or' ? (a||b) : (a&&b);
+      var na = a?0:1, nb = b?0:1;
+      var av = law==='or' ? (na&&nb) : (na||nb);
+      var y = st.pushed ? av : (rawGate?0:1);
+
+      $(svgId).classList.toggle('pushed', st.pushed);
+      $(svgId+'lampA').classList.toggle('on', !!a);
+      $(svgId+'lampB').classList.toggle('on', !!b);
+      $(svgId+'lampY').classList.toggle('on', !!y);
+      $(svgId+'wAraw').classList.toggle('hot', !!a);
+      $(svgId+'wBraw').classList.toggle('hot', !!b);
+      $(svgId+'wApost').classList.toggle('hot', st.pushed ? !!na : !!a);
+      $(svgId+'wBpost').classList.toggle('hot', st.pushed ? !!nb : !!b);
+      $(svgId+'outpre').classList.toggle('hot', st.pushed ? !!y : !!rawGate);
+      $(svgId+'outpost').classList.toggle('hot', !!y);
+
+      $(svgId+'btnA').textContent='A: '+a; $(svgId+'btnA').setAttribute('aria-pressed', !!a);
+      $(svgId+'btnB').textContent='B: '+b; $(svgId+'btnB').setAttribute('aria-pressed', !!b);
+      $(svgId+'push').setAttribute('aria-pressed', st.pushed);
+      $(svgId+'push').textContent = st.pushed ? 'Pull the bubble back' : 'Push the bubble through';
+
+      var beforeExpr = law==='or' ? 'NOT (A OR B)' : 'NOT (A AND B)';
+      var afterExpr = law==='or' ? '(NOT A) AND (NOT B)' : '(NOT A) OR (NOT B)';
+      var exprEl = $(svgId+'expr');
+      exprEl.textContent = (st.pushed ? afterExpr : beforeExpr) + '  =  ' + y;
+      exprEl.classList.toggle('on', !!y);
+
+      var rows = document.querySelectorAll('#'+svgId+'truth tr[data-a]');
+      rows.forEach(function(tr){
+        tr.classList.toggle('current', String(a)===tr.getAttribute('data-a') && String(b)===tr.getAttribute('data-b'));
+      });
+    }
+    $(svgId+'btnA').addEventListener('click',function(){st.A = st.A?0:1; update();});
+    $(svgId+'btnB').addEventListener('click',function(){st.B = st.B?0:1; update();});
+    $(svgId+'push').addEventListener('click',function(){st.pushed = !st.pushed; update();});
+    update();
+  }
+  makeGateStation('sv1','or');
+  makeGateStation('sv2','and');
+
+  // ---- 03, the ladder rung pair
+  var st3={A:0,B:0};
+  function upd3(){
+    var a=st3.A, b=st3.B;
+    var y1 = (a&&b) ? 1 : 0;
+    var notA = a?0:1, notB = b?0:1;
+    var y2 = (notA||notB) ? 1 : 0;
+
+    $('sv3wA1').classList.toggle('hot', !!a);
+    $('sv3wB1').classList.toggle('hot', !!(a&&b));
+    $('sv3coil1').setAttribute('stroke', y1?'var(--live)':'var(--dead)');
+    $('sv3wOut1').classList.toggle('hot', !!y1);
+
+    $('sv3branchA').classList.toggle('hot', !!notA);
+    $('sv3branchB').classList.toggle('hot', !!notB);
+    $('sv3wOut2pre').classList.toggle('hot', !!y2);
+    $('sv3coil2').setAttribute('stroke', y2?'var(--live)':'var(--dead)');
+    $('sv3wOut2').classList.toggle('hot', !!y2);
+
+    $('sv3btnA').textContent='A: '+a; $('sv3btnA').setAttribute('aria-pressed', !!a);
+    $('sv3btnB').textContent='B: '+b; $('sv3btnB').setAttribute('aria-pressed', !!b);
+
+    var v=$('sv3verdict');
+    if(y1 && !y2){ v.textContent='Y1 is on, Y2 is off. Exact complements, as De Morgan promises.'; v.className='verdict good'; }
+    else if(!y1 && y2){ v.textContent='Y1 is off, Y2 is on. Exact complements, as De Morgan promises.'; v.className='verdict good'; }
+    else { v.textContent='Y1 and Y2 agree. That should never happen, tell your instructor.'; v.className='verdict bad'; }
+  }
+  $('sv3btnA').addEventListener('click',function(){st3.A = st3.A?0:1; upd3();});
+  $('sv3btnB').addEventListener('click',function(){st3.B = st3.B?0:1; upd3();});
+  upd3();
+})();
+</script>
+
+</body>
+</html>

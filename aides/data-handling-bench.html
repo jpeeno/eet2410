@@ -1,0 +1,956 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Data Bench</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  /* Layout: one instrument bench, five stations selected by tab. Words and masks, a table and
+     its pointer, two kinds of queue, a conveyor tracker, and code to read. */
+  :root{
+    --ground:#EDEFEE; --panel:#FAFBFA; --ink:#14181D; --soft:#5A646B;
+    --rule:#C6CFD2; --rule-soft:#DFE5E6;
+    --live:#C87A00; --live-soft:#F6E6C8; --dead:#98A2A8;
+    --ramp:#3F66A0; --ramp-soft:#DCE6F4;
+    --fault:#8A2F28; --fault-soft:#F2E6E3; --good:#2F7D32; --good-soft:#E3F1E4;
+    --ab:#C8102E; --ab-wash:#FDF2F3; --sie:#007C7C; --sie-wash:#EFF8F8;
+    --shadow:0 1px 0 rgba(20,24,29,.05), 0 8px 24px -18px rgba(20,24,29,.5);
+    color-scheme:light;
+  }
+  @media (prefers-color-scheme: dark){
+    :root:not([data-theme="light"]){
+      --ground:#14181A; --panel:#1C2124; --ink:#E7ECEC; --soft:#98A3A8;
+      --rule:#394246; --rule-soft:#2A3134;
+      --live:#F0A63A; --live-soft:#3A2C12; --dead:#5C666B;
+      --ramp:#7FA3DB; --ramp-soft:#1F2E45;
+      --fault:#E08C82; --fault-soft:#3A2320; --good:#6FBF73; --good-soft:#1F3321;
+      --ab:#E5586C; --ab-wash:#3A1F23; --sie:#3DB3B3; --sie-wash:#173133;
+      --shadow:0 1px 0 rgba(0,0,0,.3), 0 8px 24px -18px #000;
+      color-scheme:dark;
+    }
+  }
+  :root[data-theme="dark"]{
+    --ground:#14181A; --panel:#1C2124; --ink:#E7ECEC; --soft:#98A3A8;
+    --rule:#394246; --rule-soft:#2A3134;
+    --live:#F0A63A; --live-soft:#3A2C12; --dead:#5C666B;
+    --ramp:#7FA3DB; --ramp-soft:#1F2E45;
+    --fault:#E08C82; --fault-soft:#3A2320; --good:#6FBF73; --good-soft:#1F3321;
+    --ab:#E5586C; --ab-wash:#3A1F23; --sie:#3DB3B3; --sie-wash:#173133;
+    --shadow:0 1px 0 rgba(0,0,0,.3), 0 8px 24px -18px #000;
+    color-scheme:dark;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--ground);color:var(--ink);padding-inline:16px;
+       font:400 15px/1.55 "IBM Plex Sans",system-ui,-apple-system,sans-serif}
+  .wrap{max-width:1040px;margin:0 auto;padding-block:1.75rem 3rem}
+  .eyebrow{font:600 .8rem "Barlow Semi Condensed",system-ui,sans-serif;letter-spacing:.14em;
+           text-transform:uppercase;color:var(--soft);margin:0 0 .35rem}
+  h1{font:700 2.5rem/1.05 "Barlow Semi Condensed",system-ui,sans-serif;margin:0 0 .6rem;text-wrap:balance}
+  h2{font:600 1.35rem/1.15 "Barlow Semi Condensed",system-ui,sans-serif;margin:0;text-wrap:balance}
+  h3{font:600 1.05rem/1.2 "Barlow Semi Condensed",system-ui,sans-serif;margin:0 0 .4rem;letter-spacing:.02em}
+  .lede{max-width:68ch;color:var(--soft);margin:0 0 1.4rem}
+  .tabs{display:flex;flex-wrap:wrap;gap:.5rem;margin:0 0 1rem}
+  button{font:500 .95rem "IBM Plex Sans",system-ui,sans-serif;cursor:pointer;
+         background:var(--panel);color:var(--ink);border:1.5px solid var(--rule);
+         border-radius:3px;padding:.5rem .95rem;transition:background .12s,border-color .12s}
+  button:hover:not(:disabled){border-color:var(--live)}
+  button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--live);outline-offset:2px}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  button[aria-pressed="true"],button[aria-selected="true"]{background:var(--live-soft);border-color:var(--live)}
+  .tab{font:600 1rem "Barlow Semi Condensed",system-ui,sans-serif;letter-spacing:.02em}
+  .panel{background:var(--panel);border:1px solid var(--rule);border-radius:4px;box-shadow:var(--shadow);overflow:hidden}
+  .phead{display:flex;align-items:baseline;gap:.75rem;padding:1rem 1.25rem .8rem;
+         border-bottom:1px solid var(--rule-soft);flex-wrap:wrap}
+  .num{font:600 .85rem "IBM Plex Mono",monospace;color:var(--live)}
+  .phead .sub{margin-left:auto;font-size:.85rem;color:var(--soft);text-align:right;max-width:48ch}
+  .body{padding:1rem 1.25rem 1.25rem;display:flex;flex-direction:column;gap:1rem}
+  .ctrl{display:flex;flex-wrap:wrap;gap:.75rem 1.5rem;align-items:flex-end}
+  .grp{display:flex;flex-direction:column;gap:.3rem;min-width:0}
+  .grp>.cap,.cap{font:600 .72rem "Barlow Semi Condensed",sans-serif;letter-spacing:.12em;text-transform:uppercase;color:var(--soft)}
+  .row{display:flex;flex-wrap:wrap;gap:.4rem}
+  .seg button{padding:.4rem .8rem}
+  .mono{font-family:"IBM Plex Mono",monospace}
+  .val{font:600 .95rem "IBM Plex Mono",monospace}
+  .check{display:flex;gap:.45rem;align-items:center;font-size:.92rem}
+  input[type=range]{width:12rem;max-width:100%;accent-color:var(--live)}
+  select{font:500 .95rem "IBM Plex Sans",sans-serif;background:var(--panel);color:var(--ink);
+         border:1.5px solid var(--rule);border-radius:3px;padding:.45rem .6rem;max-width:100%}
+  .stepper{display:flex;align-items:center;gap:.4rem}
+  .stepper button{padding:.3rem .7rem}
+  .stepper .val{min-width:2.6rem;text-align:center}
+  .big{font:600 1.05rem "Barlow Semi Condensed",sans-serif;letter-spacing:.03em;padding:.6rem 1.1rem}
+  .verdict{margin:0;padding:.7rem .9rem;border-left:4px solid var(--ramp);background:var(--ramp-soft);border-radius:2px;font-size:.95rem}
+  .verdict.bad{border-color:var(--fault);background:var(--fault-soft)}
+  .verdict.good{border-color:var(--good);background:var(--good-soft)}
+  .hint{margin:0;color:var(--soft);font-size:.88rem}
+  .mini{font-size:.85rem;color:var(--soft)}
+  .sub-tabs{display:flex;gap:.4rem;flex-wrap:wrap}
+  .split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:1rem}
+  @media (max-width:820px){.split{grid-template-columns:minmax(0,1fr)}}
+  .card{border:1px solid var(--rule-soft);border-radius:3px;padding:.8rem .9rem;background:var(--panel);min-width:0}
+
+  /* ---- words ---- */
+  .wordrow{display:flex;flex-direction:column;gap:.3rem}
+  .bits{display:flex;flex-wrap:wrap;gap:.5rem .7rem}
+  .nib{display:flex;gap:3px}
+  .bit{width:3.05rem;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:.1rem;
+       padding:.25rem .1rem .3rem;border:1.5px solid var(--rule);border-radius:3px;background:var(--panel);
+       color:var(--ink);font:600 1.05rem "IBM Plex Mono",monospace;cursor:pointer}
+  .bit .n{font:500 .62rem "IBM Plex Mono",monospace;color:var(--soft)}
+  .bit .lab{font:500 .58rem/1.1 "IBM Plex Sans",sans-serif;color:var(--soft);text-align:center;min-height:1.7em;overflow-wrap:anywhere}
+  .bit.on{background:var(--live-soft);border-color:var(--live)}
+  .bit.res{cursor:default}
+  .bit.chg{box-shadow:0 0 0 2px var(--ramp)}
+  .hexout{display:flex;gap:1.2rem;flex-wrap:wrap;align-items:baseline}
+  .hexout .big2{font:600 1.5rem "IBM Plex Mono",monospace}
+
+  /* ---- arrays, queues ---- */
+  .cells{display:flex;flex-wrap:wrap;gap:4px}
+  .cellw{display:flex;flex-direction:column;align-items:center;gap:2px}
+  .cell{min-width:2.6rem;padding:.35rem .3rem;border:1.5px solid var(--rule);border-radius:3px;text-align:center;
+        font:600 1rem "IBM Plex Mono",monospace;background:var(--panel)}
+  .cell.live{background:var(--live-soft);border-color:var(--live)}
+  .cell.stale{color:var(--dead)}
+  .cell.cur{box-shadow:0 0 0 2px var(--ramp);border-color:var(--ramp)}
+  .cell.ghost{border-style:dashed;color:var(--dead)}
+  .cell.done{background:var(--good-soft);border-color:var(--good)}
+  .cell.bad{background:var(--fault-soft);border-color:var(--fault)}
+  .idx{font:500 .68rem "IBM Plex Mono",monospace;color:var(--soft)}
+  .mark{font:700 .7rem "IBM Plex Mono",monospace;min-height:1em;color:var(--ramp)}
+  .lamps{display:flex;gap:.7rem}
+  .lamp{width:2.6rem;height:2.6rem;border-radius:50%;border:2px solid var(--dead);display:flex;align-items:center;justify-content:center;
+        font:600 .9rem "IBM Plex Mono",monospace;color:var(--soft)}
+  .lamp.on{background:var(--live);border-color:var(--live);color:#14181D}
+  pre.code{margin:0;padding:.7rem .9rem;background:var(--ground);border:1px solid var(--rule-soft);border-radius:3px;
+           font:500 .84rem/1.55 "IBM Plex Mono",monospace;overflow-x:auto;white-space:pre}
+  pre.code .ln{display:block;padding:0 .3rem;border-left:3px solid transparent}
+  pre.code .ln.hot{background:var(--live-soft);border-left-color:var(--live)}
+  pre.code .ln.dim{color:var(--dead)}
+  .flags{display:flex;gap:.5rem;flex-wrap:wrap;font:600 .8rem "IBM Plex Mono",monospace}
+  .flag{padding:.15rem .5rem;border:1.5px solid var(--rule);border-radius:3px;color:var(--soft)}
+  .flag.on{border-color:var(--live);background:var(--live-soft);color:var(--ink)}
+  .log{font:500 .82rem/1.5 "IBM Plex Mono",monospace;color:var(--soft);max-height:8.5rem;overflow:auto;border:1px solid var(--rule-soft);
+       border-radius:3px;padding:.4rem .6rem;background:var(--panel)}
+  .log div:first-child{color:var(--ink)}
+  canvas{width:100%;height:auto;display:block;border:1px solid var(--rule-soft);border-radius:3px;background:var(--panel)}
+  table.scans{border-collapse:collapse;font:500 .85rem "IBM Plex Mono",monospace;width:100%}
+  table.scans th,table.scans td{border:1px solid var(--rule-soft);padding:.25rem .5rem;text-align:center}
+  table.scans th{color:var(--soft);font-weight:600}
+  td.dup{background:var(--fault-soft);color:var(--fault);font-weight:700}
+  td.nul{color:var(--dead)}
+  .stats{display:flex;gap:1.1rem;flex-wrap:wrap}
+  .stat{display:flex;flex-direction:column}
+  .stat .v{font:700 1.4rem "IBM Plex Mono",monospace}
+  .stat .v.bad{color:var(--fault)} .stat .v.good{color:var(--good)}
+  #k-reg,#k-rec{display:flex;flex-direction:column;gap:1rem}
+  [hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main class="wrap">
+  <p class="eyebrow">EET 2410 &middot; Session 18 &middot; Chapter 12</p>
+  <h1>Data Bench</h1>
+  <p class="lede">Five stations for handling data: a word you can mask, a table with a pointer, two ways to build a queue, a conveyor that tracks parts, and code you did not write. Every station lets you break something on purpose.</p>
+
+  <div class="tabs" role="tablist" aria-label="Data Bench stations">
+    <button class="tab" role="tab" data-tab="words" aria-selected="true">1 &middot; Words and masks</button>
+    <button class="tab" role="tab" data-tab="table" aria-selected="false">2 &middot; Table and pointer</button>
+    <button class="tab" role="tab" data-tab="queue" aria-selected="false">3 &middot; Queues</button>
+    <button class="tab" role="tab" data-tab="track" aria-selected="false">4 &middot; Tracking</button>
+    <button class="tab" role="tab" data-tab="code" aria-selected="false">5 &middot; Read the code</button>
+  </div>
+
+  <!-- ============ 1. WORDS ============ -->
+  <section class="panel" id="p-words" role="tabpanel">
+    <div class="phead"><span class="num">STATION 1</span><h2>Words and masks</h2>
+      <span class="sub">Click bits in A and B. AND keeps, OR forces on, XOR flips. Turn on names to read a drive's words.</span></div>
+    <div class="body">
+      <div class="ctrl">
+        <div class="grp"><span class="cap">Word A</span>
+          <div class="row" id="w-pa">
+            <button data-a="047E">STW1 ready 047E</button>
+            <button data-a="047F">STW1 run 047F</button>
+            <button data-a="0480">STW1 ack 0480</button>
+            <button data-a="0237">ZSW1 running 0237</button>
+            <button data-a="0238">ZSW1 tripped 0238</button>
+          </div></div>
+        <div class="grp"><span class="cap">Names on the bits</span>
+          <div class="row seg" id="w-names">
+            <button data-n="none" aria-pressed="true">None</button>
+            <button data-n="stw1" aria-pressed="false">STW1 (to the drive)</button>
+            <button data-n="zsw1" aria-pressed="false">ZSW1 (from the drive)</button>
+          </div></div>
+      </div>
+      <div class="wordrow"><span class="cap">A</span><div class="bits" id="w-a"></div></div>
+      <div class="ctrl">
+        <div class="grp"><span class="cap">Operation</span>
+          <div class="row seg" id="w-op"></div></div>
+        <div class="grp" id="w-n-g"><span class="cap">Shift by</span>
+          <div class="stepper"><button id="w-nm" aria-label="Shift one less">&minus;</button><span class="val" id="w-nv">1</span><button id="w-np" aria-label="Shift one more">+</button></div></div>
+        <div class="grp"><span class="cap">Try a job</span>
+          <div class="row" id="w-pm">
+            <button data-j="fault">Is it faulted?</button>
+            <button data-j="set">Set ON/OFF1</button>
+            <button data-j="clr">Clear ON/OFF1</button>
+            <button data-j="flip">Flip ON/OFF1</button>
+          </div></div>
+      </div>
+      <div class="wordrow" id="w-brow"><span class="cap">B (the mask)</span><div class="bits" id="w-b"></div></div>
+      <div class="wordrow"><span class="cap">Result</span><div class="bits" id="w-r"></div></div>
+      <div class="hexout">
+        <span>A <span class="big2" id="w-ha"></span></span>
+        <span>B <span class="big2" id="w-hb"></span></span>
+        <span>Result <span class="big2" id="w-hr"></span></span>
+        <span class="val" id="w-nz"></span>
+      </div>
+      <p class="verdict" id="w-say" aria-live="polite"></p>
+      <div class="card">
+        <h3>DECO and ENCO</h3>
+        <div class="ctrl">
+          <div class="grp"><span class="cap">DECO: number in <span class="val" id="w-dv">3</span></span>
+            <input type="range" id="w-d" min="0" max="15" value="3" aria-label="Number into DECO"></div>
+          <div class="grp"><span class="cap">DECO: word out</span><div class="bits" id="w-do"></div></div>
+          <div class="grp"><span class="cap">ENCO of the result</span><span class="val" id="w-enco"></span></div>
+        </div>
+        <p class="hint">DECO turns a number into a one-hot word. ENCO returns the number of the lowest bit that is set. An array of Bool with an index does the same job in one line.</p>
+      </div>
+      <p class="hint">A control word travels as one tag. If two rungs each write their own bit of it, the last write wins. Build the word in one place and write it once.</p>
+    </div>
+  </section>
+
+  <!-- ============ 2. TABLE ============ -->
+  <section class="panel" id="p-table" role="tabpanel" hidden>
+    <div class="phead"><span class="num">STATION 2</span><h2>Table and pointer</h2>
+      <span class="sub">The array is the data. The index is the program counter. Step it once per press, or let it run every scan.</span></div>
+    <div class="body">
+      <div class="ctrl">
+        <div class="grp"><span class="cap">Array size</span>
+          <div class="row seg" id="t-size">
+            <button data-s="10" aria-pressed="false">10</button>
+            <button data-s="15" aria-pressed="true">15</button>
+            <button data-s="20" aria-pressed="false">20</button>
+          </div></div>
+        <div class="grp"><span class="cap">StepCount (game length)</span>
+          <div class="stepper"><button id="t-cm" aria-label="Fewer steps">&minus;</button><span class="val" id="t-cv">15</span><button id="t-cp" aria-label="More steps">+</button></div></div>
+        <div class="grp"><span class="cap">StepIdx (the pointer)</span>
+          <div class="stepper"><button id="t-im" aria-label="Index down">&minus;</button><span class="val" id="t-iv">0</span><button id="t-ip" aria-label="Index up">+</button></div></div>
+      </div>
+      <div class="ctrl">
+        <div class="grp"><span class="cap">Advance</span>
+          <div class="row">
+            <button class="big" id="t-step">Step once (one-shot)</button>
+            <button class="big" id="t-run" aria-pressed="false">Add 1 every scan (no one-shot)</button>
+            <button id="t-reset">Index to 0</button>
+          </div></div>
+      </div>
+      <div class="cellwrap"><div class="cells" id="t-cells" aria-label="Pattern array"></div></div>
+      <div class="ctrl">
+        <div class="grp"><span class="cap">LightsOut = Pattern[StepIdx]</span>
+          <div class="lamps" id="t-lamps"></div></div>
+        <div class="grp"><span class="cap">Scans so far</span><span class="val" id="t-scans">0</span></div>
+      </div>
+      <pre class="code" id="t-code" aria-label="The statement with live values"></pre>
+      <p class="verdict" id="t-say" aria-live="polite"></p>
+      <p class="hint">Pattern values are one-hot words: 1, 2, 4 and 8 light buttons 1 to 4. The first element is 0, so an array of N elements ends at N&minus;1.</p>
+    </div>
+  </section>
+
+  <!-- ============ 3. QUEUES ============ -->
+  <section class="panel" id="p-queue" role="tabpanel" hidden>
+    <div class="phead"><span class="num">STATION 3</span><h2>Queues</h2>
+      <span class="sub">Six tanks call for batches from one mixer. The same events drive a FIFO that shifts data and a ring buffer that moves two pointers.</span></div>
+    <div class="body">
+      <div class="ctrl">
+        <div class="grp"><span class="cap">A tank calls for a batch</span>
+          <div class="row" id="q-tanks"></div></div>
+        <div class="grp"><span class="cap">Mixer</span>
+          <div class="row"><button class="big" id="q-done">Batch done</button><button id="q-empty">Unload from an empty queue</button><button id="q-reset">Reset</button></div></div>
+      </div>
+      <div class="ctrl">
+        <label class="check"><input type="checkbox" id="q-chat"> The next call chatters and fires twice</label>
+        <label class="check"><input type="checkbox" id="q-guard"> Guard: ignore a call if that tank is already queued</label>
+        <span class="val" id="q-mixer"></span>
+      </div>
+      <div class="split">
+        <div class="card">
+          <h3>FFL and FFU: the data shifts</h3>
+          <div class="cells" id="q-fifo"></div>
+          <div class="flags" id="q-fflags" style="margin-top:.5rem"></div>
+          <p class="mini" id="q-moved" style="margin:.5rem 0 0"></p>
+        </div>
+        <div class="card">
+          <h3>Ring buffer: the pointers move</h3>
+          <div class="cells" id="q-ring"></div>
+          <div class="flags" id="q-rflags" style="margin-top:.5rem"></div>
+          <p class="mini" id="q-rmoved" style="margin:.5rem 0 0">Values moved by unloads: 0</p>
+        </div>
+      </div>
+      <div class="log" id="q-log" aria-live="polite"></div>
+      <p class="verdict" id="q-say" aria-live="polite"></p>
+      <p class="hint">Number the tanks 1 to 6. An empty FFU returns 0, so a tank 0 could not be told from "nobody is waiting." H marks where the next value goes in, T where the oldest comes out.</p>
+    </div>
+  </section>
+
+  <!-- ============ 4. TRACKING ============ -->
+  <section class="panel" id="p-track" role="tabpanel" hidden>
+    <div class="phead"><span class="num">STATION 4</span><h2>Tracking</h2>
+      <span class="sub">A shift register counts sprocket pulses, not boxes. Then a record per part, and the shift that empties the line.</span></div>
+    <div class="body">
+      <div class="sub-tabs" role="tablist" aria-label="Tracking views">
+        <button role="tab" id="k-tab-reg" aria-selected="true">Shift register</button>
+        <button role="tab" id="k-tab-rec" aria-selected="false">Part records</button>
+      </div>
+
+      <div id="k-reg">
+        <div class="ctrl">
+          <div class="grp"><span class="cap">Presets</span>
+            <div class="row" id="k-pre">
+              <button data-k="good">Working line</button>
+              <button data-k="slip">Belt slips</button>
+              <button data-k="timer">Timer pulses, speed up</button>
+              <button data-k="close">Boxes too close</button>
+            </div></div>
+        </div>
+        <div class="ctrl">
+          <div class="grp"><span class="cap">Pulses come from</span>
+            <div class="row seg" id="k-src">
+              <button data-m="sprocket" aria-pressed="true">Sprocket sensor</button>
+              <button data-m="timer" aria-pressed="false">A timer (0.5 s)</button>
+            </div></div>
+          <div class="grp"><span class="cap">Drive speed <span class="val" id="k-sv">140</span></span>
+            <input type="range" id="k-speed" min="0" max="240" step="10" value="140" aria-label="Drive speed"></div>
+          <div class="grp"><span class="cap">Belt slip <span class="val" id="k-lv">0%</span></span>
+            <input type="range" id="k-slip" min="0" max="60" step="5" value="0" aria-label="Belt slip percent"></div>
+          <div class="grp"><span class="cap">Feed</span>
+            <div class="row"><button id="k-add">Add a box</button><button id="k-add2">Add two close boxes</button>
+              <label class="check"><input type="checkbox" id="k-auto"> Auto-feed</label><button id="k-clear">Reset</button></div></div>
+        </div>
+        <canvas id="k-canvas" width="760" height="290" aria-label="Conveyor, boxes and the shift register"></canvas>
+        <div class="stats">
+          <div class="stat"><span class="cap">Boxes sprayed</span><span class="v good" id="k-hit">0</span></div>
+          <div class="stat"><span class="cap">Sprays at nothing</span><span class="v bad" id="k-empty">0</span></div>
+          <div class="stat"><span class="cap">Boxes missed</span><span class="v bad" id="k-miss">0</span></div>
+          <div class="stat"><span class="cap">Boxes merged into one bit</span><span class="v bad" id="k-merge">0</span></div>
+        </div>
+        <p class="verdict" id="k-say" aria-live="polite"></p>
+        <p class="hint">Each bit stands for a 70 px stretch of belt past the entry eye. A box that crossed the eye since the last pulse loads a 1 into bit 0, and every pulse shifts the register one place. The gun fires when bit 8 is set, and it is mounted over the middle of that stretch, which is how you would calibrate it. Two close boxes share a bit only when no pulse falls between them, so press the button a few times.</p>
+      </div>
+
+      <div id="k-rec" hidden>
+        <div class="ctrl">
+          <div class="grp"><span class="cap">Presets</span>
+            <div class="row" id="r-pre">
+              <button data-r="ok">Correct shift, one pulse</button>
+              <button data-r="held">No one-shot, sensor held 5 scans</button>
+              <button data-r="order">Copied near end first</button>
+            </div></div>
+        </div>
+        <div class="ctrl">
+          <label class="check"><input type="checkbox" id="r-os" checked> One-shot on the index signal</label>
+          <div class="grp"><span class="cap">Copy order</span>
+            <div class="row seg" id="r-ord">
+              <button data-o="far" aria-pressed="true">Far end first</button>
+              <button data-o="near" aria-pressed="false">Near end first</button>
+            </div></div>
+          <div class="grp"><span class="cap">Sensor held for <span class="val" id="r-hv">1</span> scans</span>
+            <input type="range" id="r-hold" min="1" max="6" value="1" aria-label="Scans the sensor stays on"></div>
+          <div class="grp"><span class="cap">Run</span><div class="row"><button class="big" id="r-go">Fire the index signal</button><button id="r-reset">Reload A to D</button></div></div>
+        </div>
+        <table class="scans" id="r-table" aria-label="Station records after each scan"></table>
+        <p class="verdict" id="r-say" aria-live="polite"></p>
+        <p class="hint">Station 0 is the entry. A record moves from station i&minus;1 to station i, and station 0 is then cleared. The carrier number is the index into this array.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 5. CODE ============ -->
+  <section class="panel" id="p-code" role="tabpanel" hidden>
+    <div class="phead"><span class="num">STATION 5</span><h2>Read the code</h2>
+      <span class="sub">Same inputs, two languages, two answers. Then a loop that looks right, one step at a time.</span></div>
+    <div class="body">
+      <div class="card">
+        <h3>First true branch wins, last rung wins</h3>
+        <div class="ctrl">
+          <div class="grp"><span class="cap">Tags</span>
+            <div class="row" id="c-tags">
+              <button data-t="1" aria-pressed="false">Tag_1 = 0</button>
+              <button data-t="2" aria-pressed="false">Tag_2 = 0</button>
+              <button data-t="3" aria-pressed="false">Tag_3 = 0</button>
+            </div></div>
+          <div class="grp"><span class="cap">Presets</span>
+            <div class="row" id="c-pre"><button data-p="011">0, 1, 1</button><button data-p="111">1, 1, 1</button><button data-p="000">0, 0, 0</button></div></div>
+        </div>
+        <div class="split">
+          <div><span class="cap">SCL</span><pre class="code" id="c-scl"></pre>
+            <p class="val" id="c-sv" style="margin:.4rem 0 0"></p></div>
+          <div><span class="cap">Three ladder rungs, each a MOVE</span><pre class="code" id="c-lad"></pre>
+            <p class="val" id="c-lv" style="margin:.4rem 0 0"></p></div>
+        </div>
+        <p class="verdict" id="c-say" aria-live="polite"></p>
+      </div>
+      <div class="card">
+        <h3>The loop that looks right</h3>
+        <div class="ctrl">
+          <div class="grp"><span class="cap">Loop</span>
+            <div class="row" id="l-pre">
+              <button data-l="c110">Clear table, 1 TO 10</button>
+              <button data-l="c09">Clear table, 0 TO 9</button>
+              <button data-l="s015">Sum 15 readings, 0 TO 15</button>
+              <button data-l="s014">Sum 15 readings, 0 TO 14</button>
+            </div></div>
+          <div class="grp"><span class="cap">Run</span>
+            <div class="row"><button class="big" id="l-step">Step</button><button id="l-run">Run it all</button><button id="l-reset">Reset</button></div></div>
+        </div>
+        <pre class="code" id="l-code"></pre>
+        <div class="cells" id="l-cells"></div>
+        <p class="val" id="l-total" style="margin:.2rem 0 0"></p>
+        <p class="verdict" id="l-say" aria-live="polite"></p>
+        <p class="hint">What a controller does with an out-of-range index is not the same everywhere. On Logix an instruction that runs past an array takes a major fault. The S7-1200 result is a bench test.</p>
+      </div>
+    </div>
+  </section>
+  <noscript><p>This aide needs JavaScript.</p></noscript>
+</main>
+
+<script>
+(function(){
+'use strict';
+var $=function(s,r){return (r||document).querySelector(s);};
+var $$=function(s,r){return Array.prototype.slice.call((r||document).querySelectorAll(s));};
+function hex4(n){var s=(n&0xFFFF).toString(16).toUpperCase();while(s.length<4)s='0'+s;return '16#'+s;}
+function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
+function seg(container,attr,value){$$('button',container).forEach(function(b){b.setAttribute('aria-pressed',String(b.getAttribute(attr)===String(value)));});}
+
+/* ================= 1. WORDS ================= */
+var STW1={0:'ON / OFF1',1:'OFF2 (1 = run)',2:'OFF3 (1 = run)',3:'Operation enable',4:'Ramp gen enable',5:'Ramp gen continue',6:'Setpoint enable',7:'Acknowledge fault',8:'Jog 0',9:'Jog 1',10:'Control by PLC',11:'Reverse',13:'Motor pot up',14:'Motor pot down',15:'CDS bit 0'};
+var ZSW1={0:'Ready to switch on',1:'Ready',2:'Operation enabled',3:'Fault present',4:'OFF2 (1 = not active)',5:'OFF3 (1 = not active)',9:'PLC control requested'};
+var W={a:0x047E,b:0x0001,op:'AND',n:1,names:'none'};
+var OPS=['AND','OR','XOR','NOT','SHL','SHR'];
+function wResult(){
+  var a=W.a,b=W.b;
+  switch(W.op){
+    case 'AND':return a&b;
+    case 'OR':return a|b;
+    case 'XOR':return a^b;
+    case 'NOT':return (~a)&0xFFFF;
+    case 'SHL':return (a<<W.n)&0xFFFF;
+    default:return (a>>>W.n)&0xFFFF;
+  }
+}
+function lowestBit(v){if(!v)return -1;for(var i=0;i<16;i++){if(v>>i&1)return i;}return -1;}
+function bitRow(container,value,clickable,onflip,compare,nonames){
+  container.innerHTML='';
+  var names=nonames?null:(W.names==='stw1'?STW1:W.names==='zsw1'?ZSW1:null);
+  for(var g=3;g>=0;g--){
+    var nib=document.createElement('div');nib.className='nib';
+    for(var k=3;k>=0;k--){
+      var i=g*4+k,on=(value>>i)&1;
+      var b=document.createElement('button');
+      b.className='bit'+(on?' on':'')+(clickable?'':' res')+((compare!==undefined&&((compare>>i)&1)!==on)?' chg':'');
+      b.type='button';
+      b.setAttribute('data-bit',i);
+      b.setAttribute('aria-pressed',String(!!on));
+      b.setAttribute('aria-label','Bit '+i+' is '+on+(names&&names[i]?', '+names[i]:''));
+      b.innerHTML='<span class="n">'+i+'</span><span>'+on+'</span><span class="lab">'+(names&&names[i]?esc(names[i]):'')+'</span>';
+      if(clickable){(function(i){b.addEventListener('click',function(){onflip(i);var again=container.querySelector('[data-bit="'+i+'"]');if(again)again.focus();});})(i);}
+      else{b.tabIndex=-1;}
+      nib.appendChild(b);
+    }
+    container.appendChild(nib);
+  }
+}
+function wRender(){
+  var r=wResult();
+  bitRow($('#w-a'),W.a,true,function(i){W.a^=(1<<i);wRender();});
+  var usesB=(W.op==='AND'||W.op==='OR'||W.op==='XOR');
+  $('#w-brow').hidden=!usesB;
+  $('#w-n-g').hidden=!(W.op==='SHL'||W.op==='SHR');
+  bitRow($('#w-b'),W.b,true,function(i){W.b^=(1<<i);wRender();});
+  bitRow($('#w-r'),r,false,null,W.a);
+  $('#w-ha').textContent=hex4(W.a);
+  $('#w-hb').textContent=usesB?hex4(W.b):'n/a';
+  $('#w-hr').textContent=hex4(r);
+  $('#w-nz').textContent=(W.op==='AND'||W.op==='OR'||W.op==='XOR')?(r?'Result is nonzero':'Result is zero'):'';
+  $('#w-nv').textContent=W.n;
+  seg($('#w-op'),'data-op',W.op);
+  seg($('#w-names'),'data-n',W.names);
+  var names=W.names==='stw1'?STW1:W.names==='zsw1'?ZSW1:null;
+  var say='';
+  if(W.op==='AND')say='AND keeps only the bits that are set in both A and B. With one bit set in B it asks one question: is that bit set in A?';
+  else if(W.op==='OR')say='OR forces every bit set in B to 1 and leaves the others as they were.';
+  else if(W.op==='XOR')say='XOR flips every bit that is set in B. XOR of two words leaves the bits that differ.';
+  else if(W.op==='NOT')say='NOT inverts every bit.';
+  else if(W.op==='SHL')say='Shift left by '+W.n+': bits move up, zeros come in at the bottom, and bits shifted past bit 15 are lost.';
+  else say='Shift right by '+W.n+': bits move down, zeros come in at the top, and bits shifted past bit 0 are lost.';
+  if(names){
+    var set=[];for(var i=0;i<16;i++){if((r>>i&1)&&names[i])set.push(names[i]);}
+    say+=' Result bits set: '+(set.length?set.join(', '):'none named')+'.';
+  }
+  var say$=$('#w-say');say$.textContent=say;
+  $('#w-dv').textContent=$('#w-d').value;
+  var d=parseInt($('#w-d').value,10);
+  bitRow($('#w-do'),1<<d,false,null,undefined,true);
+  var e=lowestBit(r);
+  $('#w-enco').textContent=e<0?'no bit set':('bit '+e);
+}
+(function(){
+  $('#w-op').innerHTML=OPS.map(function(o){return '<button data-op="'+o+'" aria-pressed="false">'+o+'</button>';}).join('');
+  $('#w-op').addEventListener('click',function(ev){var b=ev.target.closest('button');if(!b)return;W.op=b.getAttribute('data-op');wRender();});
+  $('#w-pa').addEventListener('click',function(ev){var b=ev.target.closest('button');if(!b)return;W.a=parseInt(b.getAttribute('data-a'),16);
+    if(/^04/.test(b.getAttribute('data-a')))W.names='stw1';else W.names='zsw1';wRender();});
+  $('#w-names').addEventListener('click',function(ev){var b=ev.target.closest('button');if(!b)return;W.names=b.getAttribute('data-n');wRender();});
+  $('#w-pm').addEventListener('click',function(ev){var b=ev.target.closest('button');if(!b)return;var j=b.getAttribute('data-j');
+    if(j==='fault'){W.a=0x0238;W.b=0x0008;W.op='AND';W.names='zsw1';}
+    else if(j==='set'){W.a=0x047E;W.b=0x0001;W.op='OR';W.names='stw1';}
+    else if(j==='clr'){W.a=0x047F;W.b=0xFFFE;W.op='AND';W.names='stw1';}
+    else{W.a=0x047E;W.b=0x0001;W.op='XOR';W.names='stw1';}
+    wRender();});
+  $('#w-nm').addEventListener('click',function(){W.n=Math.max(1,W.n-1);wRender();});
+  $('#w-np').addEventListener('click',function(){W.n=Math.min(15,W.n+1);wRender();});
+  $('#w-d').addEventListener('input',wRender);
+  W.names='stw1';
+  wRender();
+})();
+
+/* ================= 2. TABLE ================= */
+var P20=[1,4,2,8,2,1,8,4,4,2,1,8,2,4,1,8,1,2,4,8];
+var T={n:15,count:15,idx:0,run:false,scans:0,timer:null};
+function tRender(){
+  var cells=$('#t-cells');cells.innerHTML='';
+  for(var i=0;i<T.n;i++){
+    var w=document.createElement('div');w.className='cellw';
+    var m=document.createElement('div');m.className='mark';m.textContent=(i===T.idx)?'▼':'';
+    var c=document.createElement('div');
+    c.className='cell'+(i===T.idx?' cur live':'')+(i>=T.count?' stale':'');
+    c.textContent=P20[i];
+    var ix=document.createElement('div');ix.className='idx';ix.textContent=i;
+    w.appendChild(m);w.appendChild(c);w.appendChild(ix);cells.appendChild(w);
+  }
+  var inr=T.idx>=0&&T.idx<T.n;
+  var lamps=$('#t-lamps');lamps.innerHTML='';
+  for(var b=0;b<4;b++){
+    var l=document.createElement('div');
+    var on=inr&&((P20[T.idx]>>b)&1);
+    l.className='lamp'+(on?' on':'');l.textContent=b+1;lamps.appendChild(l);
+  }
+  $('#t-iv').textContent=T.idx;$('#t-cv').textContent=T.count;$('#t-scans').textContent=T.scans;
+  seg($('#t-size'),'data-s',T.n);
+  $('#t-run').setAttribute('aria-pressed',String(T.run));
+  var val=inr?P20[T.idx]:'(no such element)';
+  $('#t-code').innerHTML=
+    '<span class="ln">// Siemens SCL, data block "SimonDB", Pattern : Array[0..'+(T.n-1)+'] of Int</span>'+
+    '<span class="ln hot">#LightsOut := "SimonDB".Pattern['+T.idx+'];   // '+esc(val)+'</span>'+
+    '<span class="ln">// Logix: LightsOut := Pattern[StepIdx];   StepIdx is '+T.idx+'</span>'+
+    '<span class="ln'+(T.idx>=T.count?' hot':' dim')+'">// game over when StepIdx = StepCount ('+T.count+'); the last step is '+(T.count-1)+'</span>';
+  var say,cls='verdict';
+  if(!inr){say='StepIdx is '+T.idx+', and Pattern has elements 0 to '+(T.n-1)+'. There is no element here. A Logix instruction that runs past an array takes a major fault (type 4, code 20). What an S7-1200 does with a variable index out of range is a bench test (TU-12-08).';cls+=' bad';}
+  else if(T.idx>=T.count){say='StepIdx has reached StepCount. The game is over. The array still has elements here, but the program should have stopped on '+(T.count-1)+'.';cls+=' bad';}
+  else if(T.run){say='Every scan adds 1 to StepIdx, so the pointer races through the table at scan speed. Press Step instead and it moves once per press, as session 9 taught.';}
+  else{say='StepIdx '+T.idx+' picks element '+T.idx+', which is '+P20[T.idx]+', so button '+(Math.round(Math.log(P20[T.idx])/Math.log(2))+1)+' lights.';}
+  var s=$('#t-say');s.textContent=say;s.className=cls;
+}
+function tStop(){T.run=false;if(T.timer){clearInterval(T.timer);T.timer=null;}}
+function tScan(){
+  T.scans++;T.idx++;
+  if(T.idx>T.n+1)tStop();
+  tRender();
+}
+(function(){
+  $('#t-size').addEventListener('click',function(ev){var b=ev.target.closest('button');if(!b)return;T.n=parseInt(b.getAttribute('data-s'),10);T.count=Math.min(T.count,T.n);if(T.idx>T.n+1)T.idx=0;tRender();});
+  $('#t-cm').addEventListener('click',function(){T.count=Math.max(1,T.count-1);tRender();});
+  $('#t-cp').addEventListener('click',function(){T.count=Math.min(T.n,T.count+1);tRender();});
+  $('#t-im').addEventListener('click',function(){T.idx=Math.max(-1,T.idx-1);tRender();});
+  $('#t-ip').addEventListener('click',function(){T.idx=Math.min(T.n+2,T.idx+1);tRender();});
+  $('#t-step').addEventListener('click',function(){tStop();T.idx=Math.min(T.n+2,T.idx+1);T.scans++;tRender();});
+  $('#t-reset').addEventListener('click',function(){tStop();T.idx=0;T.scans=0;tRender();});
+  $('#t-run').addEventListener('click',function(){
+    if(T.run){tStop();tRender();return;}
+    T.run=true;T.timer=setInterval(tScan,260);tRender();
+  });
+  tRender();
+})();
+
+/* ================= 3. QUEUES ================= */
+var Q;
+function qInit(){
+  Q={len:6,fifo:[],buf:[0,0,0,0,0,0],head:0,tail:0,count:0,over:false,mixer:0,queued:[false,false,false,false,false,false,false],moved:0,rmoved:0,log:[],dest:null,lost:0};
+}
+function qLog(t){Q.log.unshift(t);if(Q.log.length>40)Q.log.pop();}
+function qPush(n){
+  if(Q.fifo.length<Q.len){Q.fifo.push(n);}else{Q.lost++;}
+  if(Q.count<Q.len){Q.buf[Q.head]=n;Q.head=(Q.head+1)%Q.len;Q.count++;}else{Q.over=true;}
+}
+function qPop(){
+  var d=0;
+  if(Q.fifo.length){d=Q.fifo.shift();Q.moved+=Q.fifo.length;}
+  var o=0;
+  if(Q.count){o=Q.buf[Q.tail];Q.tail=(Q.tail+1)%Q.len;Q.count--;}
+  Q.dest=d;return d;
+}
+function qStart(){
+  if(Q.mixer===0&&Q.fifo.length){
+    var d=qPop();Q.mixer=d;Q.queued[d]=false;qLog('FFU unloads tank '+d+'. The mixer starts a batch for tank '+d+'.');
+  }
+}
+function qCall(n){
+  var fires=$('#q-chat').checked?2:1;
+  if($('#q-chat').checked)$('#q-chat').checked=false;
+  for(var f=0;f<fires;f++){
+    if($('#q-guard').checked&&Q.queued[n]){qLog('Tank '+n+' call ignored: it is already queued.');continue;}
+    if(Q.fifo.length>=Q.len){qLog('Tank '+n+' call LOST: the FIFO is full (.DN set), so FFL does not load.');}
+    else{
+      qLog('FFL loads tank '+n+(Q.queued[n]?'  (a second copy of '+n+')':'')+'.');
+    }
+    var wasFull=Q.fifo.length>=Q.len;
+    qPush(n);
+    if(!wasFull)Q.queued[n]=true;
+    qStart();
+  }
+  qRender();
+}
+function qCells(el,arr,len,markers,live){
+  el.innerHTML='';
+  for(var i=0;i<len;i++){
+    var w=document.createElement('div');w.className='cellw';
+    var m=document.createElement('div');m.className='mark';m.textContent=markers[i]||'';
+    var c=document.createElement('div');c.className='cell'+(live[i]?' live':' stale');
+    c.textContent=(arr[i]===undefined||arr[i]===null)?'-':arr[i];
+    var ix=document.createElement('div');ix.className='idx';ix.textContent=i;
+    w.appendChild(m);w.appendChild(c);w.appendChild(ix);el.appendChild(w);
+  }
+}
+function qRender(){
+  var f=[],fm=[],fl=[],i;
+  for(i=0;i<Q.len;i++){f[i]=Q.fifo[i];fl[i]=i<Q.fifo.length;}
+  fm[Math.min(Q.fifo.length,Q.len-1)]=(Q.fifo.length>=Q.len)?'POS = LEN':'↑ POS';
+  qCells($('#q-fifo'),f,Q.len,fm,fl);
+  var rm=[],rl=[];
+  for(i=0;i<Q.count;i++){rl[(Q.tail+i)%Q.len]=true;}
+  rm[Q.head]='H';rm[Q.tail]=(rm[Q.tail]?rm[Q.tail]+',T':'T');
+  qCells($('#q-ring'),Q.buf,Q.len,rm,rl);
+  function flags(el,list){el.innerHTML=list.map(function(x){return '<span class="flag'+(x[1]?' on':'')+'">'+x[0]+'</span>';}).join('');}
+  flags($('#q-fflags'),[['.EM empty',Q.fifo.length===0],['.DN full',Q.fifo.length>=Q.len],['.POS = '+Q.fifo.length,true],['.LEN = '+Q.len,true]]);
+  flags($('#q-rflags'),[['Empty',Q.count===0],['Full',Q.count>=Q.len],['Count = '+Q.count,true],['Overflow',Q.over]]);
+  $('#q-moved').textContent='Values moved by unloads: '+Q.moved;
+  $('#q-rmoved').textContent='Values moved by unloads: 0 (the pointers moved instead)';
+  $('#q-mixer').textContent=Q.mixer?('Mixer: batch for tank '+Q.mixer):'Mixer: idle';
+  $('#q-log').innerHTML=Q.log.length?Q.log.map(function(t){return '<div>'+esc(t)+'</div>';}).join(''):'<div>Events appear here, newest first.</div>';
+  var say='',cls='verdict';
+  var hasDup=Q.fifo.some(function(v,k){return Q.fifo.indexOf(v)!==k;});
+  if(hasDup){say='A tank is in the queue more than once, so it will get a second batch. FFL does not check for duplicates. A queued bit per tank, set when it loads and cleared when it unloads, does.';cls+=' bad';}
+  else if(Q.lost>0||Q.over){say='A call was lost because the queue is full. The chapter\'s rule is that no tank calls twice, so six slots is enough, but the program has to keep that promise.';cls+=' bad';}
+  else if(Q.dest===0){say='Unloading from an empty queue returns 0. If tank numbers started at 0, that result could not be told from a real tank.';}
+  else{say='Call tanks in any order. The mixer takes them in the order they called, whichever structure holds them.';}
+  var s=$('#q-say');s.textContent=say;s.className=cls;
+}
+(function(){
+  qInit();
+  var tk=$('#q-tanks');
+  for(var n=1;n<=6;n++){var b=document.createElement('button');b.textContent='Tank '+n;b.setAttribute('data-n',n);tk.appendChild(b);}
+  tk.addEventListener('click',function(ev){var b=ev.target.closest('button');if(!b)return;Q.dest=null;qCall(parseInt(b.getAttribute('data-n'),10));});
+  $('#q-done').addEventListener('click',function(){
+    Q.dest=null;
+    if(Q.mixer){qLog('Batch for tank '+Q.mixer+' is done.');Q.mixer=0;qStart();if(!Q.mixer)qLog('The queue is empty. The mixer is idle.');}
+    else qLog('No batch is running.');
+    qRender();});
+  $('#q-empty').addEventListener('click',function(){
+    if(Q.fifo.length){qLog('The queue is not empty. Use Batch done to unload.');}
+    else{Q.dest=0;qLog('FFU on an empty FIFO: Destination = 0.');}
+    qRender();});
+  $('#q-reset').addEventListener('click',function(){qInit();$('#q-chat').checked=false;qRender();});
+  qRender();
+})();
+
+/* ================= 4. TRACKING ================= */
+var K={speed:140,slip:0,mode:'sprocket',reg:[0,0,0,0,0,0,0,0,0,0],pending:false,acc:0,tacc:0,boxes:[],hit:0,empty:0,miss:0,merged:0,pend:0,spray:0,wheel:0,belt:0,nextId:1,auto:false,lastSpawn:0,tab:'reg'};
+var ENTRY=70,D=70,TAP=8,GUN=ENTRY+D/2+TAP*D;
+function kReset(){
+  K.reg=[0,0,0,0,0,0,0,0,0,0];K.pending=false;K.acc=0;K.tacc=0;K.boxes=[];K.hit=0;K.empty=0;K.miss=0;K.merged=0;K.pend=0;K.spray=0;K.nextId=1;K.lastSpawn=0;
+  kStats();
+}
+function kSpawn(x){K.boxes.push({x:x,id:K.nextId++,seen:false,sprayed:false,counted:false});}
+function kPulse(){
+  K.reg.pop();K.reg.unshift(K.pending?1:0);
+  if(K.pend>1){K.merged+=K.pend-1;kStats();}
+  K.pending=false;K.pend=0;
+  if(K.reg[TAP]===1){
+    K.spray=0.3;var any=false;
+    K.boxes.forEach(function(b){if(Math.abs(b.x-GUN)<=36&&!b.sprayed){b.sprayed=true;any=true;K.hit++;}});
+    if(!any)K.empty++;
+    kStats();
+  }
+}
+function kAdvance(dt){
+  var dd=K.speed*dt,phys=dd*(1-K.slip/100);
+  K.wheel+=dd/18;K.belt=(K.belt+phys)%40;
+  K.boxes.forEach(function(b){b.x+=phys;
+    if(!b.seen&&b.x>=ENTRY){b.seen=true;K.pending=true;K.pend++;}
+    if(!b.sprayed&&!b.counted&&b.x>GUN+42){b.counted=true;K.miss++;kStats();}
+  });
+  if(K.mode==='sprocket'){K.acc+=dd;while(K.acc>=D){K.acc-=D;kPulse();}}
+  else{K.tacc+=dt;while(K.tacc>=0.5){K.tacc-=0.5;kPulse();}}
+  if(K.spray>0)K.spray=Math.max(0,K.spray-dt);
+  K.boxes=K.boxes.filter(function(b){return b.x<800;});
+  if(K.auto){
+    var last=K.boxes.length?Math.min.apply(null,K.boxes.map(function(b){return b.x;})):999;
+    if(last>=130)kSpawn(-20);
+  }
+}
+function kStats(){
+  $('#k-hit').textContent=K.hit;$('#k-empty').textContent=K.empty;$('#k-miss').textContent=K.miss;$('#k-merge').textContent=K.merged;
+  var say,cls='verdict',bad=K.empty+K.miss;
+  if(K.slip>0&&bad>0){say='The sprocket turns but the boxes lag, so the register runs ahead of the boxes. It counts sprocket motion, not boxes. The gun fires where the box should be, and the box is somewhere behind.';cls+=' bad';}
+  else if(K.mode==='timer'&&K.speed!==140&&bad>0){say='The pulses come from a timer, so they ignore belt speed. The register is only right at the one speed where 70 px takes half a second.';cls+=' bad';}
+  else if(K.merged>0){say='Two boxes crossed the eye between the same two pulses, so the register loaded one bit for both. It knows there is something in that stretch, not how many. A count, or a decision about one box, is now wrong.';cls+=' bad';}
+  else if(bad>0){say='The register and the boxes disagree.';cls+=' bad';}
+  else if(K.hit){say='The register and the boxes agree. Each box was sprayed once.';cls+=' good';}
+  else{say='Add a box and watch a 1 load into bit 0 at the entry eye and travel up the register.';}
+  var s=$('#k-say');s.textContent=say;s.className=cls;
+}
+function kDraw(){
+  var cv=$('#k-canvas'),c=cv.getContext('2d');
+  var cs=getComputedStyle(document.documentElement);
+  function col(n){return cs.getPropertyValue(n).trim()||'#888';}
+  var ink=col('--ink'),soft=col('--soft'),live=col('--live'),liveS=col('--live-soft'),good=col('--good'),fault=col('--fault'),rule=col('--rule'),panel=col('--panel'),ramp=col('--ramp'),dead=col('--dead');
+  c.clearRect(0,0,760,290);c.fillStyle=panel;c.fillRect(0,0,760,290);
+  var by=110;
+  c.fillStyle=rule;c.fillRect(0,by,760,18);
+  c.strokeStyle=soft;c.lineWidth=1;
+  for(var x=-K.belt;x<760;x+=40){c.beginPath();c.moveTo(x,by);c.lineTo(x,by+18);c.stroke();}
+  // sprocket wheel
+  c.save();c.translate(34,by+44);c.rotate(K.wheel);c.strokeStyle=ink;c.lineWidth=2;c.beginPath();c.arc(0,0,15,0,6.283);c.stroke();
+  for(var t=0;t<6;t++){c.rotate(1.0472);c.beginPath();c.moveTo(8,0);c.lineTo(15,0);c.stroke();}c.restore();
+  c.fillStyle=soft;c.font='500 11px "IBM Plex Sans",system-ui,sans-serif';c.fillText('sprocket',56,by+48);
+  // entry eye and gun
+  c.strokeStyle=ramp;c.setLineDash([4,3]);c.beginPath();c.moveTo(ENTRY,40);c.lineTo(ENTRY,by);c.stroke();c.setLineDash([]);
+  c.fillStyle=ramp;c.font='600 11px "IBM Plex Sans",system-ui,sans-serif';c.fillText('entry eye',ENTRY-22,34);
+  c.fillStyle=K.spray>0?live:dead;c.beginPath();c.moveTo(GUN-12,36);c.lineTo(GUN+12,36);c.lineTo(GUN,58);c.closePath();c.fill();
+  c.fillStyle=soft;c.fillText('spray gun',GUN-26,28);
+  if(K.spray>0){c.strokeStyle=live;c.lineWidth=2;for(var s=-1;s<=1;s++){c.beginPath();c.moveTo(GUN,60);c.lineTo(GUN+s*14,100);c.stroke();}c.lineWidth=1;}
+  // boxes
+  K.boxes.forEach(function(b){
+    c.fillStyle=b.sprayed?good:(b.counted?fault:live);
+    c.fillRect(b.x-18,by-34,36,32);c.fillStyle='#14181D';c.font='600 12px "IBM Plex Mono",monospace';c.fillText(String(b.id),b.x-4,by-14);
+  });
+  // register row
+  var ry=225;
+  c.fillStyle=soft;c.font='600 11px "IBM Plex Sans",system-ui,sans-serif';c.fillText('register: one bit for each 70 px of belt',8,ry-30);
+  for(var i=0;i<10;i++){
+    var cx=ENTRY+D/2+i*D;
+    c.strokeStyle=(i===TAP)?live:rule;c.lineWidth=(i===TAP)?2.5:1.5;
+    c.fillStyle=K.reg[i]?liveS:panel;c.fillRect(cx-22,ry-14,44,34);c.strokeRect(cx-22,ry-14,44,34);
+    c.fillStyle=ink;c.font='600 16px "IBM Plex Mono",monospace';c.fillText(String(K.reg[i]),cx-5,ry+8);
+    c.fillStyle=soft;c.font='500 10px "IBM Plex Mono",monospace';c.fillText('bit '+i,cx-14,ry+34);
+  }
+  c.fillStyle=live;c.font='600 11px "IBM Plex Sans",system-ui,sans-serif';c.fillText('tap',GUN-9,ry-20);
+  c.lineWidth=1;
+  c.fillStyle=soft;c.font='500 11px "IBM Plex Sans",system-ui,sans-serif';
+  c.fillText('pulses from: '+(K.mode==='sprocket'?'sprocket (drive travel)':'timer, every 0.5 s'),8,ry+58);
+}
+var KP={
+  good:{speed:140,slip:0,mode:'sprocket',auto:true},
+  slip:{speed:140,slip:30,mode:'sprocket',auto:true},
+  timer:{speed:200,slip:0,mode:'timer',auto:true},
+  close:{speed:140,slip:0,mode:'sprocket',auto:false,two:true}
+};
+function kApply(p){
+  K.speed=p.speed;K.slip=p.slip;K.mode=p.mode;K.auto=p.auto;
+  $('#k-speed').value=p.speed;$('#k-slip').value=p.slip;$('#k-auto').checked=p.auto;
+  $('#k-sv').textContent=p.speed;$('#k-lv').textContent=p.slip+'%';seg($('#k-src'),'data-m',p.mode);
+  kReset();
+  if(p.two){kSpawn(-20);kSpawn(-75);K.acc=55;}
+  else if(p.auto){kSpawn(-20);}
+}
+/* records */
+var R={st:[],ord:'far',tab:'reg'};
+function rLoad(){R.st=[1001,1002,1003,1004];}
+function rScan(sensor,prev){
+  var st=R.st.slice();
+  var fire=sensor&&($('#r-os').checked?!prev:true);
+  if(fire){
+    if(R.ord==='far'){for(var i=3;i>=1;i--)st[i]=st[i-1];}
+    else{for(var j=1;j<=3;j++)st[j]=st[j-1];}
+    st[0]=0;
+  }
+  R.st=st;return st;
+}
+function rRun(){
+  rLoad();
+  var n=parseInt($('#r-hold').value,10);
+  var rows=[R.st.slice()],prev=false;
+  for(var s=1;s<=n;s++){rows.push(rScan(true,prev).slice());prev=true;}
+  var head='<tr><th>Scan</th><th>Station 0</th><th>Station 1</th><th>Station 2</th><th>Station 3</th></tr>';
+  var html=head+rows.map(function(r,i){
+    return '<tr><td>'+(i===0?'start':i)+'</td>'+r.map(function(v,k){
+      var dup=v!==0&&r.indexOf(v)!==k;
+      return '<td class="'+(dup?'dup':(v===0?'nul':''))+'">'+(v===0?'empty':v)+'</td>';}).join('')+'</tr>';}).join('');
+  $('#r-table').innerHTML=html;
+  var last=rows[rows.length-1];
+  var dups=last.filter(function(v,k){return v!==0&&last.indexOf(v)!==k;}).length;
+  var empties=last.filter(function(v){return v===0;}).length;
+  var say,cls='verdict';
+  if(dups>0){say='One serial number now sits in '+(dups+1)+' stations. Copying from the near end first overwrote each record before it moved, so the line holds copies of one part.';cls+=' bad';}
+  else if(empties===4){say='The line is empty after '+n+' scans. Without a one-shot the shift runs on every scan the sensor is on, so the records fell off the end.';cls+=' bad';}
+  else if(empties>1){say='The shift ran '+(empties)+' times. Every scan with the sensor on shifted the line again. One index signal should move the line one station.';cls+=' bad';}
+  else{say='One index signal moved the line one station: 1004 left the line, the others moved up, and station 0 is ready for the next part.';cls+=' good';}
+  var s$=$('#r-say');s$.textContent=say;s$.className=cls;
+}
+(function(){
+  kReset();kApply(KP.good);
+  $('#k-pre').addEventListener('click',function(ev){var b=ev.target.closest('button');if(!b)return;kApply(KP[b.getAttribute('data-k')]);});
+  $('#k-src').addEventListener('click',function(ev){var b=ev.target.closest('button');if(!b)return;K.mode=b.getAttribute('data-m');seg($('#k-src'),'data-m',K.mode);});
+  $('#k-speed').addEventListener('input',function(e){K.speed=parseInt(e.target.value,10);$('#k-sv').textContent=K.speed;});
+  $('#k-slip').addEventListener('input',function(e){K.slip=parseInt(e.target.value,10);$('#k-lv').textContent=K.slip+'%';});
+  $('#k-add').addEventListener('click',function(){kSpawn(-20);});
+  $('#k-add2').addEventListener('click',function(){kSpawn(-20);kSpawn(-75);});
+  $('#k-auto').addEventListener('change',function(e){K.auto=e.target.checked;});
+  $('#k-clear').addEventListener('click',function(){kReset();});
+  $('#k-tab-reg').addEventListener('click',function(){K.tab='reg';kTab();});
+  $('#k-tab-rec').addEventListener('click',function(){K.tab='rec';kTab();});
+  function kTab(){$('#k-reg').hidden=(K.tab!=='reg');$('#k-rec').hidden=(K.tab!=='rec');
+    $('#k-tab-reg').setAttribute('aria-selected',String(K.tab==='reg'));$('#k-tab-rec').setAttribute('aria-selected',String(K.tab==='rec'));}
+  $('#r-ord').addEventListener('click',function(ev){var b=ev.target.closest('button');if(!b)return;R.ord=b.getAttribute('data-o');seg($('#r-ord'),'data-o',R.ord);});
+  $('#r-hold').addEventListener('input',function(e){$('#r-hv').textContent=e.target.value;});
+  $('#r-go').addEventListener('click',rRun);
+  $('#r-reset').addEventListener('click',function(){rLoad();$('#r-table').innerHTML='';$('#r-say').textContent='Records 1001 to 1004 are loaded in stations 0 to 3. Fire the index signal.';$('#r-say').className='verdict';});
+  $('#r-pre').addEventListener('click',function(ev){var b=ev.target.closest('button');if(!b)return;var r=b.getAttribute('data-r');
+    if(r==='ok'){$('#r-os').checked=true;R.ord='far';$('#r-hold').value=1;}
+    else if(r==='held'){$('#r-os').checked=false;R.ord='far';$('#r-hold').value=5;}
+    else{$('#r-os').checked=true;R.ord='near';$('#r-hold').value=1;}
+    $('#r-hv').textContent=$('#r-hold').value;seg($('#r-ord'),'data-o',R.ord);rRun();});
+  rLoad();$('#r-say').textContent='Records 1001 to 1004 are loaded in stations 0 to 3. Fire the index signal.';
+})();
+
+/* ================= 5. CODE ================= */
+var C={t:[0,0,0],lad:0};
+function cRender(){
+  var t=C.t;
+  $$('#c-tags button').forEach(function(b,i){b.setAttribute('aria-pressed',String(!!t[i]));b.textContent='Tag_'+(i+1)+' = '+t[i];});
+  var hit=t[0]?0:t[1]?1:t[2]?2:3,vals=[10,20,30,0];
+  var scl=['IF "Tag_1" = 1 THEN "Tag_Value" := 10;','ELSIF "Tag_2" = 1 THEN "Tag_Value" := 20;','ELSIF "Tag_3" = 1 THEN "Tag_Value" := 30;','ELSE "Tag_Value" := 0;','END_IF;'];
+  $('#c-scl').innerHTML=scl.map(function(l,i){return '<span class="ln'+(i===hit?' hot':(i<4?' dim':''))+'">'+esc(l)+'</span>';}).join('');
+  var sv=vals[hit];
+  var lastW=-1;for(var i=0;i<3;i++){if(t[i])lastW=i;}
+  if(lastW>=0)C.lad=(lastW+1)*10;
+  var lv=C.lad;
+  var rungs=['Tag_1 --[ MOVE 10 > Tag_Value ]','Tag_2 --[ MOVE 20 > Tag_Value ]','Tag_3 --[ MOVE 30 > Tag_Value ]'];
+  $('#c-lad').innerHTML=rungs.map(function(l,i){return '<span class="ln'+(t[i]?(i===lastW?' hot':''):' dim')+'">'+esc(l)+(t[i]?(i===lastW?'   <- writes last, wins':'   <- writes, then overwritten'):'')+'</span>';}).join('');
+  $('#c-sv').textContent='Tag_Value = '+sv;
+  $('#c-lv').textContent='Tag_Value = '+lv+(lastW<0?' (no rung true, so it holds its last value)':'');
+  var say,cls='verdict';
+  if(sv!==lv){say='Same three conditions, two answers. In SCL the order is priority from the top: the first true condition wins and the rest are skipped. In ladder the order is priority from the bottom: every true rung writes, and the last one wins.';cls+=' bad';}
+  else if(t[0]+t[1]+t[2]>1){say='Same answer here only by accident of the values. With more than one tag on, the two languages would normally disagree.';}
+  else{say='With at most one tag on, the two agree. Turn on a second tag.';}
+  var s=$('#c-say');s.textContent=say;s.className=cls;
+}
+var LP={
+  c110:{act:'clear',size:10,lo:1,hi:10,name:'"Data".Table',decl:'Array[0..9] of Int'},
+  c09:{act:'clear',size:10,lo:0,hi:9,name:'"Data".Table',decl:'Array[0..9] of Int'},
+  s015:{act:'sum',size:15,lo:0,hi:15,name:'"Data".Reading',decl:'Array[0..14] of Int'},
+  s014:{act:'sum',size:15,lo:0,hi:14,name:'"Data".Reading',decl:'Array[0..14] of Int'}
+};
+var RD=[3,1,4,1,5,9,2,6,5,3,5,8,9,7,9];
+var L={p:'c110',i:null,done:false,arr:[],total:0,oor:[],timer:null};
+function lReset(){
+  if(L.timer){clearInterval(L.timer);L.timer=null;}
+  var p=LP[L.p];L.i=null;L.done=false;L.oor=[];L.total=0;
+  L.arr=[];for(var k=0;k<p.size;k++){L.arr[k]=(p.act==='clear')?7:RD[k];}
+  lRender();
+}
+function lStep(){
+  var p=LP[L.p];
+  if(L.done)return;
+  L.i=(L.i===null)?p.lo:L.i+1;
+  if(L.i>p.hi){L.i=p.hi;L.done=true;if(L.timer){clearInterval(L.timer);L.timer=null;}lRender();return;}
+  if(L.i<0||L.i>=p.size){L.oor.push(L.i);}
+  else if(p.act==='clear'){L.arr[L.i]=0;}
+  else{L.total+=RD[L.i];}
+  if(L.i===p.hi){L.done=true;if(L.timer){clearInterval(L.timer);L.timer=null;}}
+  lRender();
+}
+function lRender(){
+  var p=LP[L.p];
+  seg($('#l-pre'),'data-l',L.p);
+  var body=(p.act==='clear')?'    '+p.name+'[#i] := 0;':'    #Total := #Total + '+p.name+'[#i];';
+  var hot=(L.i!==null);
+  var lines=[];
+  if(p.act==='sum')lines.push('<span class="ln">#Total := 0;   // '+p.name+' : '+p.decl+'</span>');
+  else lines.push('<span class="ln">// '+p.name+' : '+p.decl+'</span>');
+  lines.push('<span class="ln">FOR #i := '+p.lo+' TO '+p.hi+' DO'+(L.i!==null?'     // i = '+L.i:'')+'</span>');
+  lines.push('<span class="ln'+(hot?' hot':'')+'">'+esc(body)+'</span>');
+  lines.push('<span class="ln">END_FOR;</span>');
+  $('#l-code').innerHTML=lines.join('');
+  var cells=$('#l-cells');cells.innerHTML='';
+  for(var i=0;i<p.size;i++){
+    var w=document.createElement('div');w.className='cellw';
+    var m=document.createElement('div');m.className='mark';m.textContent=(L.i===i)?'▼':'';
+    var c=document.createElement('div');
+    var cleared=(p.act==='clear'&&L.arr[i]===0);
+    c.className='cell'+(cleared?' done':'')+(L.i===i?' cur':'');
+    c.textContent=L.arr[i];
+    var ix=document.createElement('div');ix.className='idx';ix.textContent=i;
+    w.appendChild(m);w.appendChild(c);w.appendChild(ix);cells.appendChild(w);
+  }
+  if(L.i!==null&&(L.i>=p.size||L.i<0)){
+    var w2=document.createElement('div');w2.className='cellw';
+    var m2=document.createElement('div');m2.className='mark';m2.textContent='▼';
+    var g=document.createElement('div');g.className='cell ghost bad';g.textContent='?';
+    var x2=document.createElement('div');x2.className='idx';x2.textContent=L.i+' (none)';
+    w2.appendChild(m2);w2.appendChild(g);w2.appendChild(x2);cells.appendChild(w2);
+  }
+  $('#l-total').textContent=(p.act==='sum')?('Total = '+L.total):'';
+  var say='',cls='verdict';
+  if(!L.done&&L.i===null){say='Press Step to run one pass of the loop.';}
+  else if(!L.done){say='i = '+L.i+(L.oor.length&&L.oor.indexOf(L.i)>=0?': there is no element '+L.i+'. A real controller may fault here.':'.');if(L.oor.length)cls+=' bad';}
+  else{
+    if(p.act==='clear'){
+      var never=[];for(var k=0;k<p.size;k++){if(L.arr[k]!==0)never.push(k);}
+      if(never.length||L.oor.length){say='Done. Elements never cleared: '+(never.length?'['+never.join(', ')+']':'none')+'. Writes to elements that do not exist: '+(L.oor.length?L.oor.join(', '):'none')+'. Fifteen is not the same as 0 to 15: an array of N elements ends at N minus 1.';cls+=' bad';}
+      else{say='Done. Every element is cleared and the loop never left the array.';cls+=' good';}
+    }else{
+      if(L.oor.length){say='Done. The loop read element '+L.oor.join(', ')+', which does not exist, so the total of '+L.total+' cannot be trusted.';cls+=' bad';}
+      else{say='Done. Total '+L.total+', and every read was inside the array.';cls+=' good';}
+    }
+  }
+  var s=$('#l-say');s.textContent=say;s.className=cls;
+}
+(function(){
+  $('#c-tags').addEventListener('click',function(ev){var b=ev.target.closest('button');if(!b)return;var i=parseInt(b.getAttribute('data-t'),10)-1;C.t[i]=C.t[i]?0:1;cRender();});
+  $('#c-pre').addEventListener('click',function(ev){var b=ev.target.closest('button');if(!b)return;var p=b.getAttribute('data-p');C.t=[+p[0],+p[1],+p[2]];C.lad=0;cRender();});
+  cRender();
+  $('#l-pre').addEventListener('click',function(ev){var b=ev.target.closest('button');if(!b)return;L.p=b.getAttribute('data-l');lReset();});
+  $('#l-step').addEventListener('click',lStep);
+  $('#l-run').addEventListener('click',function(){lReset();if(L.timer)clearInterval(L.timer);L.timer=setInterval(lStep,320);});
+  $('#l-reset').addEventListener('click',lReset);
+  lReset();
+})();
+
+/* ================= tabs and loop ================= */
+var IDS=['words','table','queue','track','code'],active='words';
+function setTab(id){
+  if(IDS.indexOf(id)<0)id='words';
+  active=id;
+  $$('[data-tab]').forEach(function(b){b.setAttribute('aria-selected',String(b.getAttribute('data-tab')===id));});
+  IDS.forEach(function(k){$('#p-'+k).hidden=(k!==id);});
+  if(id!=='table')tStop();
+  if(id!=='code'&&L.timer){clearInterval(L.timer);L.timer=null;}
+  if(id==='table')tRender();
+  try{history.replaceState(null,'','#'+id);}catch(e){}
+}
+$$('[data-tab]').forEach(function(b){b.addEventListener('click',function(){setTab(b.getAttribute('data-tab'));});});
+var lastTs=0;
+function frame(ts){
+  var dt=lastTs?Math.min(0.05,(ts-lastTs)/1000):0.016;lastTs=ts;
+  if(active==='track'&&K.tab==='reg'){kAdvance(dt);kDraw();}
+  requestAnimationFrame(frame);
+}
+setTab((location.hash||'').replace('#',''));
+window.__dataBench={W:W,T:T,get Q(){return Q;},K:K,R:R,C:C,L:L,wResult:wResult,kAdvance:kAdvance,kSpawn:kSpawn,kApply:kApply,KP:KP,qCall:qCall,qInit:qInit,qRender:qRender,rRun:rRun,lStep:lStep,lReset:lReset,setTab:setTab};
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

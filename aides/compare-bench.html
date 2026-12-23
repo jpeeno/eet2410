@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Compare Bench</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --ground:#EDEFEE; --panel:#FAFBFA; --ink:#14181D; --soft:#5A646B;
+    --rule:#C6CFD2; --rule-soft:#DFE5E6;
+    --live:#C87A00; --live-soft:#F6E6C8; --dead:#98A2A8;
+    --fault:#8A2F26; --fault-soft:#F2E6E3; --good:#2F7D32; --good-soft:#E3F1E4;
+    --shadow:0 1px 0 rgba(20,24,29,.05), 0 8px 24px -18px rgba(20,24,29,.5);
+    color-scheme:light;
+  }
+  @media (prefers-color-scheme: dark){
+    :root:not([data-theme="light"]){
+      --ground:#14181A; --panel:#1C2124; --ink:#E7ECEC; --soft:#98A3A8;
+      --rule:#394246; --rule-soft:#2A3134;
+      --live:#F0A63A; --live-soft:#3A2C12; --dead:#5C666B;
+      --fault:#E08C82; --fault-soft:#3A2320; --good:#6FBF73; --good-soft:#1F3321;
+      --shadow:0 1px 0 rgba(0,0,0,.3), 0 8px 24px -18px #000; color-scheme:dark;
+    }
+  }
+  :root[data-theme="dark"]{
+    --ground:#14181A; --panel:#1C2124; --ink:#E7ECEC; --soft:#98A3A8;
+    --rule:#394246; --rule-soft:#2A3134;
+    --live:#F0A63A; --live-soft:#3A2C12; --dead:#5C666B;
+    --fault:#E08C82; --fault-soft:#3A2320; --good:#6FBF73; --good-soft:#1F3321;
+    --shadow:0 1px 0 rgba(0,0,0,.3), 0 8px 24px -18px #000; color-scheme:dark;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--ground);color:var(--ink);padding-inline:16px;font:400 15px/1.55 "IBM Plex Sans",system-ui,-apple-system,sans-serif}
+  .wrap{max-width:1040px;margin:0 auto;padding-block:1.75rem 3rem}
+  .eyebrow{font:600 .8rem "Barlow Semi Condensed",system-ui,sans-serif;letter-spacing:.14em;text-transform:uppercase;color:var(--soft);margin:0 0 .35rem}
+  h1{font:700 2.5rem/1.05 "Barlow Semi Condensed",system-ui,sans-serif;margin:0 0 .6rem;text-wrap:balance}
+  h2{font:600 1.35rem/1.15 "Barlow Semi Condensed",system-ui,sans-serif;margin:0 0 .4rem}
+  .lede{max-width:66ch;color:var(--soft);margin:0 0 1.4rem}
+  .tabs{display:flex;flex-wrap:wrap;gap:.5rem;margin:0 0 1rem}
+  button{font:500 .95rem "IBM Plex Sans",system-ui,sans-serif;cursor:pointer;background:var(--panel);color:var(--ink);border:1.5px solid var(--rule);border-radius:3px;padding:.5rem .95rem}
+  button:hover:not(:disabled){border-color:var(--live)}
+  button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--live);outline-offset:2px}
+  button[aria-selected="true"]{border-color:var(--live);background:var(--live-soft)}
+  button.on{border-color:var(--live);background:var(--live-soft)}
+  .station{display:none;background:var(--panel);border:1px solid var(--rule);border-radius:4px;padding:1.2rem;box-shadow:var(--shadow)}
+  .station.show{display:block}
+  .grid{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:1.2rem}
+  @media (max-width:760px){.grid{grid-template-columns:1fr}}
+  .row{display:flex;flex-wrap:wrap;gap:.6rem;align-items:center;margin:.6rem 0}
+  label{font-size:.88rem;color:var(--soft)}
+  input[type=range]{width:min(320px,100%);accent-color:var(--live)}
+  input[type=number]{width:5.5rem;font:500 .95rem "IBM Plex Mono",monospace;padding:.3rem .4rem;background:var(--panel);color:var(--ink);border:1.5px solid var(--rule);border-radius:3px}
+  svg{width:100%;height:auto;display:block;background:var(--ground);border:1px solid var(--rule-soft);border-radius:3px}
+  .readout{font:500 .88rem "IBM Plex Mono",monospace}
+  table{border-collapse:collapse;width:100%;font-size:.9rem}
+  td,th{padding:.35rem .5rem;border-bottom:1px solid var(--rule-soft);text-align:left}
+  th{font:600 .72rem "Barlow Semi Condensed",sans-serif;letter-spacing:.1em;text-transform:uppercase;color:var(--soft)}
+  .lamp{display:inline-block;width:.8rem;height:.8rem;border-radius:50%;background:var(--dead);margin-right:.45rem;vertical-align:middle}
+  .lamp.t{background:var(--live);box-shadow:0 0 0 3px var(--live-soft)}
+  .lamp.bad.t{background:var(--fault);box-shadow:0 0 0 3px var(--fault-soft)}
+  .note{border-left:4px solid var(--live);background:var(--live-soft);padding:.6rem .8rem;border-radius:0 3px 3px 0;margin:.8rem 0;font-size:.92rem}
+  .verdict{min-height:3em}
+  .mono{font-family:"IBM Plex Mono",monospace}
+  .big{font:700 2rem "Barlow Semi Condensed",sans-serif}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <p class="eyebrow">EET 2410 · Session 12</p>
+  <h1>Compare Bench</h1>
+  <p class="lede">Three stations on counting, comparing, and the dead band. Each one shows a behavior over time that a slide cannot: a count drifting away from the truth, a compare that stays true scan after scan, and an output that stops chattering when the band widens.</p>
+  <div class="tabs" role="tablist">
+    <button role="tab" aria-selected="true" data-s="s1">1 · The buffer</button>
+    <button role="tab" aria-selected="false" data-s="s2">2 · Ranges and thresholds</button>
+    <button role="tab" aria-selected="false" data-s="s3">3 · Dead band</button>
+  </div>
+
+  <!-- STATION 1 -->
+  <section class="station show" id="s1">
+    <h2>The buffer</h2>
+    <p class="lede">Parts enter on the left and leave on the right. A counter adds one at the entry eye and subtracts one at the exit eye. Inject sensor faults and watch the counter disagree with the number of parts actually on the belt.</p>
+    <div class="grid">
+      <div>
+        <svg id="bufSvg" viewBox="0 0 640 200" role="img" aria-label="Buffer conveyor with entry and exit eyes"></svg>
+        <div class="row">
+          <button id="bRun" class="on">Pause</button>
+          <label>Feed rate <input type="range" id="bRate" min="1" max="10" value="5"></label>
+        </div>
+        <div class="row">
+          <label><input type="checkbox" id="bDbl"> Entry eye double counts 1 in 10</label>
+          <label><input type="checkbox" id="bMiss"> Exit eye misses 1 in 10</label>
+          <button id="bSync">Resynchronize count to 0 (line empty)</button>
+        </div>
+      </div>
+      <div>
+        <p class="big"><span id="bCount">0</span> <span style="font-size:1rem;color:var(--soft)">counted</span></p>
+        <p class="readout">True parts on belt: <span id="bTrue">0</span> &nbsp; Error: <span id="bErr">0</span></p>
+        <table>
+          <tr><th>Compare</th><th>State</th></tr>
+          <tr><td>Count &gt;= 6 (full: stop Machine A)</td><td><span class="lamp" id="lFull"></span><span id="tFull"></span></td></tr>
+          <tr><td>Count = 0 (empty: Machine B waits)</td><td><span class="lamp" id="lEmpty"></span><span id="tEmpty"></span></td></tr>
+          <tr><td>Count &lt; 0 or Count &gt; 6 (impossible)</td><td><span class="lamp bad" id="lBad"></span><span id="tBad"></span></td></tr>
+        </table>
+        <div class="note verdict" id="bVerdict"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- STATION 2 -->
+  <section class="station" id="s2">
+    <h2>Ranges and thresholds</h2>
+    <p class="lede">Move the value and read the row of compares. Swap the limits on the LIM and watch the true region wrap. Then let a compare drive an ADD and see how many times it runs.</p>
+    <div class="row"><label>Value <input type="range" id="rVal" min="0" max="359" value="200"></label><span class="readout" id="rValT">200</span></div>
+    <div class="row">
+      <label>Low <input type="number" id="rLo" value="100" min="0" max="359"></label>
+      <label>High <input type="number" id="rHi" value="250" min="0" max="359"></label>
+      <button id="rSwap">Swap low and high</button>
+    </div>
+    <div class="grid">
+      <div>
+        <svg id="rngSvg" viewBox="0 0 640 110" role="img" aria-label="Number line showing the true region"></svg>
+      </div>
+      <div>
+        <table id="rTable"></table>
+      </div>
+    </div>
+    <h2 style="margin-top:1.2rem">A compare is true on every scan</h2>
+    <div class="row">
+      <label><input type="checkbox" id="rOne"> One-shot between the compare and the ADD</label>
+      <button id="rReset">Reset tally</button>
+    </div>
+    <p class="readout">GEQ (Value &gt;= Low) drives <span class="mono">ADD tally + 1</span>. Scan time 5 ms. Elapsed <span id="rT">0.0</span> s &nbsp; Scans <span id="rScans">0</span> &nbsp; Tally <span id="rTally">0</span></p>
+    <div class="note">Drag the value above the low limit and hold it there. Without the one-shot the tally climbs 200 per second. With it, the tally goes up by one each time the value crosses the low limit from below.</div>
+  </section>
+
+  <!-- STATION 3 -->
+  <section class="station" id="s3">
+    <h2>Dead band</h2>
+    <p class="lede">A noisy temperature drifts across the setpoint. The cooling valve turns on above the upper threshold and off below the lower one. Narrow the band to zero to see the chatter, then widen it.</p>
+    <div class="grid">
+      <div>
+        <svg id="dbSvg" viewBox="0 0 640 230" role="img" aria-label="Temperature trace and valve output"></svg>
+        <div class="row">
+          <label>On above <input type="number" id="dOn" value="450" min="400" max="480"></label>
+          <label>Off below <input type="number" id="dOff" value="400" min="380" max="480"></label>
+          <label>Noise <input type="range" id="dNoise" min="0" max="12" value="5"></label>
+        </div>
+        <div class="row">
+          <button id="dZero">Set band to zero</button>
+          <button id="dWide">Set band to 50</button>
+          <button id="dPause" class="on">Pause</button>
+        </div>
+      </div>
+      <div>
+        <p class="readout">Temperature <span id="dT">0</span> &nbsp; Valve <span id="dV">off</span></p>
+        <p class="readout">Switchings in the last minute: <span id="dSw">0</span></p>
+        <h2 style="font-size:1.05rem;margin-top:1rem">Restart in the middle of the band</h2>
+        <p style="color:var(--soft);margin:.2rem 0">Temperature restarts at 425 with the valve last known on. What does each circuit do on the first scan?</p>
+        <div class="row"><button id="dRestart">Restart at 425</button></div>
+        <table id="dTable">
+          <tr><th>Circuit</th><th>Valve after restart</th></tr>
+          <tr><td>Compare only (needs first-scan init)</td><td id="c1">-</td></tr>
+          <tr><td>Latch / unlatch</td><td id="c2">-</td></tr>
+          <tr><td>Seal-in</td><td id="c3">-</td></tr>
+        </table>
+        <div class="note" id="dVerdict">Press restart. The seal-in comes back off because a plain output coil forgets. The latch keeps whatever it held. The compare-only circuit depends on its second value being initialized to 450.</div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script>
+(function(){
+const $=id=>document.getElementById(id);
+const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+document.querySelectorAll('.tabs button').forEach(b=>b.addEventListener('click',()=>{
+  document.querySelectorAll('.tabs button').forEach(x=>x.setAttribute('aria-selected',x===b));
+  document.querySelectorAll('.station').forEach(s=>s.classList.toggle('show',s.id===b.dataset.s));
+}));
+function el(tag,attrs,parent){const e=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const k in attrs)e.setAttribute(k,attrs[k]);if(parent)parent.appendChild(e);return e}
+
+/* ---------- Station 1 ---------- */
+const bs=$('bufSvg');
+const B={parts:[],count:0,run:true,tNext:0,t:0,cap:6,len:480,x0:80};
+function drawBuf(){
+  const ink=css('--ink'),soft=css('--soft'),rule=css('--rule'),live=css('--live');
+  bs.innerHTML='';
+  el('rect',{x:B.x0,y:90,width:B.len,height:26,fill:css('--rule-soft'),stroke:ink,'stroke-width':1.5},bs);
+  const mk=(x,y,w,l)=>{el('rect',{x:x,y:y,width:w,height:60,fill:css('--panel'),stroke:ink,'stroke-width':1.5},bs);const t=el('text',{x:x+w/2,y:y+34,'text-anchor':'middle','font-size':12,fill:ink},bs);t.textContent=l};
+  mk(8,75,64,'Mach. A');mk(B.x0+B.len+8,75,64,'Mach. B');
+  [B.x0+40,B.x0+B.len-40].forEach((x,i)=>{el('line',{x1:x,y1:70,x2:x,y2:136,stroke:live,'stroke-width':1.5,'stroke-dasharray':'4 3'},bs);const t=el('text',{x:x,y:60,'text-anchor':'middle','font-size':11,fill:live},bs);t.textContent=i?'exit eye':'entry eye'});
+  B.parts.forEach(p=>el('rect',{x:B.x0+p.x-11,y:80,width:22,height:22,fill:css('--panel'),stroke:ink,'stroke-width':2,rx:3},bs));
+  const t=el('text',{x:B.x0+B.len/2,y:170,'text-anchor':'middle','font-size':12,fill:soft},bs);t.textContent='belt capacity: 6 parts';
+}
+function readB(){
+  const n=B.parts.length,c=B.count;
+  $('bCount').textContent=c;$('bTrue').textContent=n;$('bErr').textContent=c-n;
+  const full=c>=B.cap,empty=c===0,bad=c<0||c>B.cap;
+  [['Full',full],['Empty',empty],['Bad',bad]].forEach(([k,v])=>{$('l'+k).classList.toggle('t',v);$('t'+k).textContent=v?'true':'false'});
+  let m='';
+  if(c===n)m='The count matches the belt. The compares tell the truth.';
+  else if(bad)m='The impossible-value compare has fired. The count is wrong by '+(c-n)+', and it fired only after the count passed the capacity.';
+  else if(full&&n<B.cap)m='The "full" compare is true but the belt is not full. Machine A is being told to stop for no reason. This shows up before the impossible-value compare does.';
+  else if(empty&&n>0)m='The count says empty while '+n+' part(s) sit on the belt. Machine B waits for parts that are already there.';
+  else m='The count is off by '+(c-n)+'. No compare has noticed yet.';
+  $('bVerdict').textContent=m;
+}
+let last=performance.now();
+function stepB(now){
+  const dt=Math.min((now-last)/1000,.1);last=now;
+  if(B.run){
+    B.t+=dt;
+    const rate=+$('bRate').value;
+    const interval=1.6-rate*.13;
+    if(B.t>=B.tNext){
+      B.tNext=B.t+interval;
+      const room=B.parts.length<B.cap;
+      if(room){
+        B.parts.push({x:0,seen:false,out:false});
+        B.count++;
+        if($('bDbl').checked&&Math.random()<.1)B.count++;
+      }
+    }
+    B.parts.forEach(p=>p.x+=dt*60);
+    B.parts=B.parts.filter(p=>{
+      if(p.x>=B.len-40&&!p.out){p.out=true;if(!($('bMiss').checked&&Math.random()<.1))B.count--;}
+      return p.x<B.len-6;
+    });
+  }
+  drawBuf();readB();
+  requestAnimationFrame(stepB);
+}
+$('bRun').onclick=function(){B.run=!B.run;this.textContent=B.run?'Pause':'Run';this.classList.toggle('on',B.run)};
+$('bSync').onclick=()=>{B.count=B.parts.length};
+$('bSync').title='Sets the counter to the true number of parts. In a real plant you do this only when you know the belt state.';
+requestAnimationFrame(stepB);
+
+/* ---------- Station 2 ---------- */
+function rng(){
+  const v=+$('rVal').value,lo=+$('rLo').value,hi=+$('rHi').value;
+  const lim=lo<=hi?(v>=lo&&v<=hi):(v>=lo||v<=hi);
+  const inr=v>=lo&&v<=hi, outr=v<lo||v>hi;
+  return {v,lo,hi,rows:[
+    ['GEQ  Value >= Low',v>=lo],['LEQ  Value <= High',v<=hi],
+    ['LIM (Allen-Bradley)'+(lo>hi?' reversed limits':''),lim],
+    ['IN_RANGE (Siemens)',inr],['OUT_RANGE (Siemens)',outr]]};
+}
+function drawRng(){
+  const r=rng(),sv=$('rngSvg');sv.innerHTML='';
+  const X=v=>30+580*v/359,ink=css('--ink'),live=css('--live');
+  el('rect',{x:30,y:50,width:580,height:20,fill:css('--rule-soft'),stroke:ink},sv);
+  const seg=(a,b)=>el('rect',{x:X(a),y:50,width:Math.max(X(b)-X(a),1),height:20,fill:live,opacity:.55},sv);
+  if(r.lo<=r.hi)seg(r.lo,r.hi);else{seg(r.lo,359);seg(0,r.hi)}
+  el('line',{x1:X(r.v),y1:36,x2:X(r.v),y2:84,stroke:ink,'stroke-width':3},sv);
+  [[0,'0'],[359,'359'],[r.lo,'Low '+r.lo],[r.hi,'High '+r.hi]].forEach(([v,l],i)=>{const t=el('text',{x:X(v),y:i<2?100:30,'text-anchor':'middle','font-size':11,fill:css('--soft')},sv);t.textContent=l});
+  $('rValT').textContent=r.v;
+  $('rTable').innerHTML='<tr><th>Instruction</th><th>Result</th></tr>'+r.rows.map(x=>`<tr><td>${x[0]}</td><td><span class="lamp ${x[1]?'t':''}"></span>${x[1]?'true':'false'}</td></tr>`).join('');
+}
+['rVal','rLo','rHi'].forEach(i=>$(i).addEventListener('input',drawRng));
+$('rSwap').onclick=()=>{const a=$('rLo').value;$('rLo').value=$('rHi').value;$('rHi').value=a;drawRng()};
+const R={tally:0,scans:0,prev:false,acc:0};
+$('rReset').onclick=()=>{R.tally=0;R.scans=0};
+let lastR=performance.now();
+function stepR(now){
+  const dt=Math.min((now-lastR)/1000,.1);lastR=now;
+  R.acc+=dt;
+  while(R.acc>=.005){
+    R.acc-=.005;R.scans++;
+    const cond=(+$('rVal').value)>=(+$('rLo').value);
+    if($('rOne').checked){if(cond&&!R.prev)R.tally++}else if(cond)R.tally++;
+    R.prev=cond;
+  }
+  $('rT').textContent=(R.scans*.005).toFixed(1);$('rScans').textContent=R.scans;$('rTally').textContent=R.tally;
+  requestAnimationFrame(stepR);
+}
+drawRng();requestAnimationFrame(stepR);
+
+/* ---------- Station 3 ---------- */
+const D={t:0,temp:420,on:false,hist:[],sw:[],run:true,sim:0};
+function pvf(t){return 420+55*Math.sin(2*Math.PI*t/40)}
+function stepD(now){
+  if(!stepD.l)stepD.l=now;const dt=Math.min((now-stepD.l)/1000,.1);stepD.l=now;
+  if(D.run){
+    D.sim+=dt*2.5;
+    const n=+$('dNoise').value;
+    D.temp=pvf(D.sim)+n*(Math.sin(D.sim*9.1)+Math.sin(D.sim*17.3)*.6)*.6;
+    const onT=+$('dOn').value,offT=Math.min(+$('dOff').value,onT);
+    const prev=D.on;
+    if(!D.on&&D.temp>onT)D.on=true;else if(D.on&&D.temp<offT)D.on=false;
+    if(D.on!==prev)D.sw.push(D.sim);
+    D.hist.push({t:D.sim,v:D.temp,o:D.on});
+    while(D.hist.length&&D.sim-D.hist[0].t>40)D.hist.shift();
+    D.sw=D.sw.filter(x=>D.sim-x<24);
+  }
+  drawD();
+  requestAnimationFrame(stepD);
+}
+function drawD(){
+  const sv=$('dbSvg');sv.innerHTML='';
+  const ink=css('--ink'),live=css('--live');
+  const Y=v=>150-(v-340)*(150-14)/(500-340);
+  const W=600,x0=30;
+  el('rect',{x:x0,y:14,width:W,height:136,fill:css('--panel'),stroke:css('--rule')},sv);
+  const onT=+$('dOn').value,offT=Math.min(+$('dOff').value,onT);
+  if(onT>offT)el('rect',{x:x0,y:Y(onT),width:W,height:Y(offT)-Y(onT),fill:live,opacity:.12},sv);
+  [onT,offT].forEach(v=>el('line',{x1:x0,y1:Y(v),x2:x0+W,y2:Y(v),stroke:live,'stroke-dasharray':'5 4'},sv));
+  if(D.hist.length){
+    const t1=D.hist[D.hist.length-1].t,X=t=>x0+W-(t1-t)*W/40;
+    el('polyline',{points:D.hist.map(h=>X(h.t).toFixed(1)+','+Y(h.v).toFixed(1)).join(' '),fill:'none',stroke:ink,'stroke-width':1.5},sv);
+    D.hist.forEach((h,i)=>{if(h.o&&i>0)el('rect',{x:X(D.hist[i-1].t),y:178,width:Math.max(X(h.t)-X(D.hist[i-1].t),1),height:20,fill:ink},sv)});
+  }
+  const t=el('text',{x:x0,y:215,'font-size':11,fill:css('--soft')},sv);t.textContent='valve output (last 40 s of simulated time)';
+  const last=D.hist[D.hist.length-1];
+  $('dT').textContent=last?Math.round(last.v):0;$('dV').textContent=D.on?'on':'off';$('dSw').textContent=Math.round(D.sw.length*60/24);
+}
+$('dZero').onclick=()=>{$('dOff').value=$('dOn').value};
+$('dWide').onclick=()=>{$('dOff').value=+$('dOn').value-50};
+$('dPause').onclick=function(){D.run=!D.run;this.textContent=D.run?'Pause':'Run';this.classList.toggle('on',D.run)};
+$('dRestart').onclick=()=>{
+  // state before restart: valve was on (latched). Restart at 425, which is inside the band.
+  $('c1').textContent='Depends: 450 init is needed, otherwise it can come back wrong';
+  $('c2').textContent='ON (the latched bit kept its state)';
+  $('c3').textContent='OFF (the coil forgot; 425 is not above 450)';
+  D.sim=Math.asin((425-420)/55)*40/(2*Math.PI)/1;D.on=false;
+};
+requestAnimationFrame(stepD);
+})();
+</script>
+</body>
+</html>

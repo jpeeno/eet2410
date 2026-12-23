@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Block Bench</title>
+<style>
+  /* One bench, three panels. 1: a user-defined type and three tags made from it. 2: the same start/stop logic
+     as a block with no memory and as a block with memory. 3: one block definition called three times, with
+     separate instance data, with one instance shared by mistake, and with a change made once in the definition.
+     No vendor colours: nothing here is specific to one platform. */
+  :root{
+    --ground:#EDEFEE; --panel:#FAFBFA; --ink:#14181D; --soft:#5A646B;
+    --rule:#C6CFD2; --live:#C87A00; --live-soft:#F6E6C8;
+    --bad:#B3261E; --bad-soft:#F8E4E1; --good:#2F7D32; --good-soft:#E3F1E4;
+    color-scheme:light;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{
+      --ground:#14181A; --panel:#1C2124; --ink:#E7ECEC; --soft:#98A3A8;
+      --rule:#394246; --live:#F0A63A; --live-soft:#3A2C12;
+      --bad:#E08C82; --bad-soft:#3A2320; --good:#6FBF73; --good-soft:#1F3321;
+      color-scheme:dark;
+    }
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--ground);color:var(--ink);padding:0 16px;font:400 15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  .wrap{max-width:1080px;margin:0 auto;padding:1.5rem 0 2.5rem}
+  h1{font:700 2rem/1.1 system-ui,sans-serif;margin:0 0 .4rem}
+  h2{font:700 1.05rem/1.2 system-ui,sans-serif;margin:0 0 .6rem}
+  .lede{max-width:74ch;color:var(--soft);margin:0 0 1rem}
+  .tabs{display:flex;flex-wrap:wrap;gap:.5rem;margin:0 0 1rem}
+  button{font:500 .95rem system-ui,sans-serif;cursor:pointer;background:var(--panel);color:var(--ink);border:1.5px solid var(--rule);border-radius:3px;padding:.4rem .8rem}
+  button:hover{border-color:var(--live)}
+  button:focus-visible,input:focus-visible{outline:2px solid var(--live);outline-offset:2px}
+  button[aria-pressed="true"]{background:var(--live-soft);border-color:var(--live)}
+  button.sm{padding:.2rem .55rem;font-size:.85rem}
+  .panel{display:none}
+  .panel.on{display:block}
+  .grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px}
+  .grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+  @media (max-width:780px){.grid,.grid3{grid-template-columns:1fr}}
+  .card{background:var(--panel);border:1.5px solid var(--rule);border-radius:3px;padding:.8rem 1rem;margin-bottom:14px}
+  .row{display:flex;flex-wrap:wrap;gap:.4rem .8rem;align-items:center;margin:0 0 .55rem}
+  .seg{display:inline-flex}
+  .seg button{border-radius:0;margin-left:-1.5px;padding:.35rem .75rem}
+  .seg button:first-child{border-radius:3px 0 0 3px;margin-left:0}
+  .seg button:last-child{border-radius:0 3px 3px 0}
+  .seg button[aria-pressed="true"]{position:relative;z-index:1}
+  .hint{font-size:.82rem;color:var(--soft)}
+  table{width:100%;border-collapse:collapse;font-size:.9rem}
+  th{font-size:.72rem;letter-spacing:.07em;text-transform:uppercase;text-align:left;color:var(--soft);border-bottom:1.5px solid var(--rule);padding:.3rem}
+  td{padding:.26rem .3rem;border-bottom:1px solid var(--rule);vertical-align:middle}
+  td.v,th.v{text-align:right;font-family:ui-monospace,Menlo,Consolas,monospace}
+  td.m{font-family:ui-monospace,Menlo,Consolas,monospace}
+  tr.new td{background:var(--live-soft)}
+  td.on{background:var(--good-soft);font-weight:700}
+  td.flt{background:var(--bad-soft);font-weight:700}
+  .big{font:700 2rem/1 ui-monospace,Menlo,Consolas,monospace}
+  .msg{border-radius:3px;padding:.55rem .8rem;margin:0 0 .6rem;border:1.5px solid var(--rule)}
+  .msg.good{background:var(--good-soft);border-color:var(--good)}
+  .msg.bad{background:var(--bad-soft);border-color:var(--bad)}
+  .msg.warn{background:var(--live-soft);border-color:var(--live)}
+  .note{font-size:.84rem;color:var(--soft);max-width:84ch;margin:.4rem 0 0}
+  .chk{display:flex;gap:.45rem;align-items:center;font-size:.9rem}
+  .lamp{display:inline-block;width:.95rem;height:.95rem;border-radius:50%;border:1.5px solid var(--ink);background:var(--ground);vertical-align:-.12rem;margin-right:.35rem}
+  .lamp.on{background:var(--good)}
+  .lamp.flt{background:var(--bad)}
+  pre{font:500 .82rem/1.45 ui-monospace,Menlo,Consolas,monospace;background:var(--ground);border:1.5px solid var(--rule);border-radius:3px;padding:.5rem .7rem;margin:0 0 .6rem;white-space:pre-wrap}
+  pre b{color:var(--live)}
+  .stat{display:flex;gap:1.4rem;flex-wrap:wrap;margin:.2rem 0 .5rem}
+  .stat div span{display:block;font-size:.78rem;color:var(--soft);letter-spacing:.05em;text-transform:uppercase}
+  body.embed{padding:6px 10px;overflow:hidden;height:100vh}
+  body.embed .lede,body.embed .note,body.embed h1{display:none}
+  body.embed.notabs .tabs{display:none}
+  body.embed .wrap{padding:0}
+  body.embed .card{padding:.5rem .8rem;margin-bottom:8px}
+  body.embed .grid,body.embed .grid3{gap:10px}
+  body.embed pre{font-size:.76rem;margin-bottom:.4rem}
+  body.embed td{padding:.18rem .3rem}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>Block Bench</h1>
+<p class="lede">A pump station with three pumps. Describe a pump once as a type, write its logic once as a block, and use both three times. Each panel shows what you gain, and one way it goes wrong.</p>
+
+<div class="tabs" role="group" aria-label="Panels">
+  <button type="button" id="tab-type" data-p="type" aria-pressed="true">1. One type, three tags</button>
+  <button type="button" id="tab-mem" data-p="mem" aria-pressed="false">2. Memory or no memory</button>
+  <button type="button" id="tab-calls" data-p="calls" aria-pressed="false">3. One block, three calls</button>
+</div>
+
+<!-- ============ panel 1 ============ -->
+<section class="panel on" id="p-type">
+  <div class="grid">
+    <div class="card">
+      <h2>The definition: type Pump</h2>
+      <p class="hint">Tick a member to add it to the definition. You are editing one thing.</p>
+      <table id="t-def"><thead><tr><th>In</th><th>Member</th><th>Data type</th><th>What it is</th></tr></thead><tbody></tbody></table>
+      <div class="stat">
+        <div><span>Members in the type</span><b class="big" id="t-nm">0</b></div>
+        <div><span>Pumps</span><b class="big" id="t-np">3</b></div>
+        <div><span>Tags without a type</span><b class="big" id="t-loose">0</b></div>
+      </div>
+      <div class="row"><button type="button" class="sm" id="t-less">Fewer pumps</button><button type="button" class="sm" id="t-more">More pumps</button></div>
+      <p class="note">Without a type, every member of every pump is its own tag, named by hand: Pump1_Run, Pump2_Run, Pump3_Run and so on. With the type you edit one definition and declare one array.</p>
+    </div>
+    <div class="card">
+      <h2>The instances: <span class="m" id="t-decl">Pumps : Pump[3]</span></h2>
+      <div id="t-inst"></div>
+      <div class="msg warn" id="t-msg">Add or remove a member on the left and watch every pump change.</div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ panel 2 ============ -->
+<section class="panel" id="p-mem">
+  <div class="grid">
+    <div class="card">
+      <h2>The same rung, two kinds of block</h2>
+      <div class="row"><span class="seg" id="m-kind">
+        <button type="button" data-v="fc" aria-pressed="true">No memory (function)</button>
+        <button type="button" data-v="fb" aria-pressed="false">Memory (function block, AOI)</button>
+      </span></div>
+      <pre id="m-code"></pre>
+      <div class="row">
+        <button type="button" id="m-start">Press Start</button>
+        <button type="button" id="m-stop">Press Stop</button>
+        <label class="chk"><input type="checkbox" id="m-slow"> Slow scans</label>
+      </div>
+      <p class="hint">A press holds the button for about three quarters of a second, then lets go.</p>
+      <div class="msg" id="m-msg"></div>
+    </div>
+    <div class="card">
+      <h2>What the controller holds</h2>
+      <table><thead><tr><th>Where</th><th>Name</th><th class="v">Value</th></tr></thead><tbody id="m-tbl"></tbody></table>
+      <p style="margin:.7rem 0 .2rem"><span class="lamp" id="m-lamp"></span><b>Pump contactor</b> <span class="hint" id="m-scan"></span></p>
+      <p class="note">A function gets fresh local data on every call and keeps nothing afterward. This panel starts the temporary value at 0 so you can see the effect. On a real S7-1200 an unwritten temporary value is whatever was left in that memory, which is worse. A function block or an Add-On Instruction keeps its data in an instance: an instance data block on Siemens, a tag of the instruction's type on Allen-Bradley.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ============ panel 3 ============ -->
+<section class="panel" id="p-calls">
+  <div class="card">
+    <div class="row">
+      <span class="seg" id="c-inst">
+        <button type="button" data-v="own" aria-pressed="true">Each call has its own instance</button>
+        <button type="button" data-v="shared" aria-pressed="false">All three calls share one instance</button>
+      </span>
+      <label class="chk"><input type="checkbox" id="c-v2"> Add start-failure monitoring to the definition (version 2)</label>
+    </div>
+    <pre id="c-code"></pre>
+  </div>
+  <div class="grid3" id="c-pumps"></div>
+  <div class="msg" id="c-msg"></div>
+  <p class="note">The block is written once. Version 2 adds one timer and one latch to the definition, and all three pumps get them. To see it work, tick "Feedback wire broken" on one pump and press its Start: the contactor pulls in, no running signal comes back, and after two seconds the block drops the pump and latches a fault. With a shared instance, the three calls read and write the same Run bit and the same timer, which is the same mistake as using one timer tag in two places (session 10).</p>
+</section>
+</div>
+
+<script>
+(function(){
+"use strict";
+function $(id){return document.getElementById(id);}
+function seg(id,fn){
+  var box=$(id);
+  Array.prototype.forEach.call(box.querySelectorAll("button"),function(b){
+    b.addEventListener("click",function(){
+      Array.prototype.forEach.call(box.querySelectorAll("button"),function(x){x.setAttribute("aria-pressed",x===b?"true":"false");});
+      fn(b.getAttribute("data-v"));
+    });
+  });
+}
+function segVal(id){return $(id).querySelector('button[aria-pressed="true"]').getAttribute("data-v");}
+function setMsg(el,cls,html){el.className="msg "+cls;el.innerHTML=html;}
+
+/* ---------- panel 1: the type ---------- */
+var MEMBERS=[
+  {n:"Run",t:"BOOL",d:"command to the contactor",on:true,v:["1","0","0","1","0","1"]},
+  {n:"Running",t:"BOOL",d:"feedback from the auxiliary contact",on:true,v:["1","0","0","1","0","1"]},
+  {n:"Fault",t:"BOOL",d:"latched start failure",on:true,v:["0","0","1","0","0","0"]},
+  {n:"RunHours",t:"REAL",d:"hours run, for lead and lag",on:false,v:["412.6","398.1","377.0","12.4","0.0","45.9"]},
+  {n:"Starts",t:"DINT",d:"count of starts",on:false,v:["1204","1187","1150","31","0","96"]},
+  {n:"Name",t:"STRING",d:"what the operator calls it",on:false,v:["'P-101'","'P-102'","'P-103'","'P-104'","'P-105'","'P-106'"]}
+];
+var NP=3, lastChanged=null;
+function drawType(){
+  var tb=$("t-def").querySelector("tbody"); tb.innerHTML="";
+  MEMBERS.forEach(function(m,i){
+    var tr=document.createElement("tr");
+    tr.innerHTML='<td><input type="checkbox" aria-label="'+m.n+'" '+(m.on?"checked":"")+'></td><td class="m">'+m.n+'</td><td class="m">'+m.t+'</td><td>'+m.d+'</td>';
+    tr.querySelector("input").addEventListener("change",function(e){m.on=e.target.checked;lastChanged=m.on?m.n:null;
+      setMsg($("t-msg"),"good",(m.on?"Added <b>"+m.n+"</b> to":"Removed <b>"+m.n+"</b> from")+" the definition. One edit, and all "+NP+" pumps changed. Without a type that was "+NP+" tags to "+(m.on?"create":"delete")+" by hand, and "+NP+" chances to misspell one.");
+      drawType();});
+    tb.appendChild(tr);
+  });
+  var act=MEMBERS.filter(function(m){return m.on;});
+  $("t-nm").textContent=act.length; $("t-np").textContent=NP; $("t-loose").textContent=act.length*NP;
+  $("t-decl").textContent="Pumps : Pump["+NP+"]";
+  var h='<table><thead><tr><th>Member</th>';
+  for(var p=0;p<NP;p++)h+='<th class="v">Pumps['+p+']</th>';
+  h+='</tr></thead><tbody>';
+  act.forEach(function(m){
+    h+='<tr'+(m.n===lastChanged?' class="new"':'')+'><td class="m">.'+m.n+'</td>';
+    for(var p=0;p<NP;p++)h+='<td class="v">'+m.v[p]+'</td>';
+    h+='</tr>';
+  });
+  if(!act.length)h+='<tr><td colspan="'+(NP+1)+'">A type with no members. Tick one.</td></tr>';
+  $("t-inst").innerHTML=h+'</tbody></table>';
+}
+$("t-more").addEventListener("click",function(){if(NP<6){NP++;lastChanged=null;drawType();setMsg($("t-msg"),"warn","One more pump is one more element in the array. The definition did not change.");}});
+$("t-less").addEventListener("click",function(){if(NP>1){NP--;lastChanged=null;drawType();setMsg($("t-msg"),"warn","One fewer element in the array. The definition did not change.");}});
+
+/* ---------- the pump block, written once ---------- */
+/* inst: {Run, tmr, Fault}. io: {Start, Stop, Running, Reset}. v2 adds start-failure monitoring. dt in ms. */
+function pumpBlock(inst,io,v2,dt){
+  if(v2&&io.Reset)inst.Fault=false;
+  inst.Run=(io.Start||inst.Run)&&!io.Stop&&!(v2&&inst.Fault);
+  if(v2){
+    if(inst.Run&&!io.Running){inst.tmr+=dt;if(inst.tmr>=2000){inst.Fault=true;inst.Run=false;inst.tmr=0;}}
+    else inst.tmr=0;
+  }
+  return {Run:inst.Run,Fault:v2&&inst.Fault};
+}
+
+/* ---------- panel 2: memory or no memory ---------- */
+var M={kind:"fc",start:0,stop:0,inst:{Run:false,tmr:0,Fault:false},out:false,scan:0,everHeld:false,pressed:false};
+function memCode(){
+  $("m-code").innerHTML=M.kind==="fc"
+   ?'FUNCTION PumpStartStop\n  Input:  Start, Stop\n  Output: Run\n  Temp:   <b>Held</b>      (gone when the call ends)\n\n  Run  := (Start OR <b>Held</b>) AND NOT Stop\n  <b>Held</b> := Run'
+   :'FUNCTION BLOCK PumpStartStop\n  Input:  Start, Stop\n  Output: Run\n  Static: <b>Held</b>      (kept in the instance)\n\n  Run  := (Start OR <b>Held</b>) AND NOT Stop\n  <b>Held</b> := Run';
+}
+function memScan(){
+  var st=M.start>0, sp=M.stop>0, held, run;
+  if(M.kind==="fc"){held=false;run=(st||held)&&!sp;}
+  else{held=M.inst.Run;run=(st||held)&&!sp;M.inst.Run=run;}
+  M.out=run; M.scan++;
+  if(M.start>0)M.start--; if(M.stop>0)M.stop--;
+  var rows='<tr><td>Input</td><td class="m">Start</td><td class="v'+(st?" on":"")+'">'+(st?1:0)+'</td></tr>'+
+           '<tr><td>Input</td><td class="m">Stop</td><td class="v'+(sp?" on":"")+'">'+(sp?1:0)+'</td></tr>';
+  rows+=M.kind==="fc"
+    ?'<tr><td>Temp, this call only</td><td class="m">Held</td><td class="v">0 at entry</td></tr>'
+    :'<tr><td>Instance data</td><td class="m">Pump1_Inst.Held</td><td class="v'+(M.inst.Run?" on":"")+'">'+(M.inst.Run?1:0)+'</td></tr>';
+  rows+='<tr><td>Output</td><td class="m">Run</td><td class="v'+(run?" on":"")+'">'+(run?1:0)+'</td></tr>';
+  $("m-tbl").innerHTML=rows;
+  $("m-lamp").className="lamp"+(run?" on":"");
+  $("m-scan").textContent="scan "+M.scan;
+  if(!M.pressed)setMsg($("m-msg"),"warn","Press Start, let the button come back up, and see whether the pump keeps running.");
+  else if(M.kind==="fc"){
+    if(st)setMsg($("m-msg"),"warn","Start is held, so Run is on. Wait for the button to release.");
+    else setMsg($("m-msg"),"bad","The pump dropped out when the button released. Held was written at the end of the last call and thrown away, so this call started with nothing to seal in on.");
+  }else{
+    if(run&&!st)setMsg($("m-msg"),"good","The button is released and the pump is still running. Held lives in the instance, so this scan read the value the last scan wrote.");
+    else if(run)setMsg($("m-msg"),"warn","Start is held, so Run is on. Wait for the button to release.");
+    else setMsg($("m-msg"),"warn","Stopped. The instance holds Held = 0 until the next Start.");
+  }
+}
+seg("m-kind",function(v){M.kind=v;M.inst.Run=false;M.pressed=false;memCode();});
+$("m-start").addEventListener("click",function(){M.start=$("m-slow").checked?3:8;M.pressed=true;});
+$("m-stop").addEventListener("click",function(){M.stop=$("m-slow").checked?3:8;M.pressed=true;});
+
+/* ---------- panel 3: three calls ---------- */
+var C={mode:"own",v2:false,own:[0,1,2].map(function(){return {Run:false,tmr:0,Fault:false};}),shared:{Run:false,tmr:0,Fault:false},
+       io:[0,1,2].map(function(){return {start:0,stop:0,reset:0,broken:false,fbk:0,Running:false,out:false,fault:false};}),touched:false};
+function callsCode(){
+  var a=C.mode==="own";
+  var s="";
+  for(var i=0;i<3;i++){
+    var n=i+1, inst=a?("Pump"+n+"_Inst"):"<b>Pump_Inst</b>";
+    s+="PumpCtl( instance "+inst+",  Start := P"+n+"_Start,  Stop := P"+n+"_Stop,  Running := P"+n+"_Aux"+(C.v2?",  Reset := P"+n+"_Reset":"")+",  Run => P"+n+"_Contactor"+(C.v2?",  Fault => P"+n+"_Fault":"")+" )\n";
+  }
+  $("c-code").innerHTML=s.replace(/\n$/,"");
+}
+function buildPumps(){
+  var box=$("c-pumps"); box.innerHTML="";
+  for(var i=0;i<3;i++){(function(i){
+    var d=document.createElement("div"); d.className="card";
+    d.innerHTML='<h2>Pump '+(i+1)+'</h2>'+
+      '<div class="row"><button type="button" class="sm" data-a="start">Start</button><button type="button" class="sm" data-a="stop">Stop</button><button type="button" class="sm" data-a="reset">Reset</button></div>'+
+      '<label class="chk"><input type="checkbox" data-a="broken"> Feedback wire broken</label>'+
+      '<p style="margin:.5rem 0 .3rem"><span class="lamp" id="c-l'+i+'"></span>Contactor &nbsp; <span class="lamp" id="c-f'+i+'"></span>Fault</p>'+
+      '<table><thead><tr><th id="c-h'+i+'">Instance</th><th class="v">Value</th></tr></thead><tbody id="c-t'+i+'"></tbody></table>';
+    d.querySelector('[data-a="start"]').addEventListener("click",function(){C.io[i].start=8;C.touched=true;});
+    d.querySelector('[data-a="stop"]').addEventListener("click",function(){C.io[i].stop=8;C.touched=true;});
+    d.querySelector('[data-a="reset"]').addEventListener("click",function(){C.io[i].reset=8;C.touched=true;});
+    d.querySelector('[data-a="broken"]').addEventListener("change",function(e){C.io[i].broken=e.target.checked;C.touched=true;});
+    box.appendChild(d);
+  })(i);}
+}
+function callsScan(dt){
+  var i,io,inst,r;
+  for(i=0;i<3;i++){
+    io=C.io[i]; inst=C.mode==="own"?C.own[i]:C.shared;
+    r=pumpBlock(inst,{Start:io.start>0,Stop:io.stop>0,Running:io.Running,Reset:io.reset>0},C.v2,dt);
+    io.out=r.Run; io.fault=r.Fault;
+  }
+  for(i=0;i<3;i++){
+    io=C.io[i];
+    /* the plant: the auxiliary contact follows the contactor after 300 ms unless the wire is broken */
+    if(io.out&&!io.broken){io.fbk+=dt;if(io.fbk>=300)io.Running=true;}else{io.fbk=0;io.Running=false;}
+    if(io.start>0)io.start--; if(io.stop>0)io.stop--; if(io.reset>0)io.reset--;
+    inst=C.mode==="own"?C.own[i]:C.shared;
+    $("c-l"+i).className="lamp"+(io.out?" on":"");
+    $("c-f"+i).className="lamp"+(io.fault?" flt":"");
+    $("c-h"+i).textContent=C.mode==="own"?("Pump"+(i+1)+"_Inst"):"Pump_Inst (shared)";
+    var rows='<tr><td class="m">.Run</td><td class="v'+(inst.Run?" on":"")+'">'+(inst.Run?1:0)+'</td></tr>';
+    if(C.v2)rows+='<tr><td class="m">.StartTmr</td><td class="v">'+(inst.tmr/1000).toFixed(1)+' s</td></tr><tr><td class="m">.Fault</td><td class="v'+(inst.Fault?" flt":"")+'">'+(inst.Fault?1:0)+'</td></tr>';
+    $("c-t"+i).innerHTML=rows;
+  }
+  var on=C.io.filter(function(x){return x.out;}).length, flt=C.io.filter(function(x){return x.fault;}).length;
+  if(C.mode==="shared"){
+    if(on>1||flt>1)setMsg($("c-msg"),"bad","One button, three pumps. Every call seals in on the same Run bit, so a Start on one pump runs them all, a Stop on any pump stops them all, and one broken wire faults the station. Each call needs its own instance.");
+    else setMsg($("c-msg"),"warn","Shared instance: press Start on one pump and count the contactors.");
+  }else if(flt>0)setMsg($("c-msg"),"good","Start failure caught on "+flt+" pump"+(flt>1?"s":"")+", and the others kept their own state. The monitoring was written once, in the definition. Fix the wire (untick the box) and press Reset.");
+  else if(C.v2&&C.io.some(function(x){return x.broken&&x.out;}))setMsg($("c-msg"),"warn","Contactor in, no feedback. The start timer in that instance is running.");
+  else if(!C.v2&&C.io.some(function(x){return x.broken&&x.out;}))setMsg($("c-msg"),"bad","Version 1 has no feedback monitoring: the contactor is in, the running signal never came back, and the program does not know. Tick version 2 to add monitoring to the definition.");
+  else if(!C.touched)setMsg($("c-msg"),"warn","Start and stop the pumps. Each call passes its own inputs and outputs and its own instance.");
+  else setMsg($("c-msg"),"good",on+" of 3 running. Three calls, one definition, three separate sets of instance data.");
+}
+function resetCalls(){
+  C.own.forEach(function(x){x.Run=false;x.tmr=0;x.Fault=false;});
+  C.shared.Run=false;C.shared.tmr=0;C.shared.Fault=false;
+  callsCode();
+}
+seg("c-inst",function(v){C.mode=v;resetCalls();});
+$("c-v2").addEventListener("change",function(e){C.v2=e.target.checked;resetCalls();});
+
+/* ---------- scan clock ---------- */
+var tick=0;
+setInterval(function(){
+  tick++;
+  callsScan(100);
+  if(!$("m-slow").checked||tick%4===0)memScan();
+},100);
+
+/* ---------- tabs and embedding ---------- */
+var nm=window.name||"", EMBED=nm.indexOf("embed")===0;
+var ROUTE=(nm.split(":")[1]||"")||(location.hash||"").replace("#","");
+var PANELS=["type","mem","calls"];
+function setPanel(p){
+  if(PANELS.indexOf(p)<0)p="type";
+  PANELS.forEach(function(x){
+    $("p-"+x).classList.toggle("on",x===p);
+    $("tab-"+x).setAttribute("aria-pressed",x===p?"true":"false");
+  });
+}
+Array.prototype.forEach.call(document.querySelectorAll(".tabs button"),function(b){
+  b.addEventListener("click",function(){setPanel(b.getAttribute("data-p"));});
+});
+window.addEventListener("hashchange",function(){if(!EMBED)setPanel((location.hash||"").replace("#",""));});
+if(EMBED){document.body.classList.add("embed");if(ROUTE)document.body.classList.add("notabs");}
+drawType();memCode();buildPumps();callsCode();memScan();callsScan(0);setPanel(ROUTE);
+})();
+</script>
+</body>
+</html>

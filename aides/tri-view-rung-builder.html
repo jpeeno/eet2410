@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tri-View Rung Builder</title>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+  :root{
+    --ground:#EDEFEE; --panel:#FAFBFA; --ink:#14181D; --soft:#5A646B;
+    --rule:#C6CFD2; --rule-soft:#DFE5E6;
+    --live:#C87A00; --live-soft:#F6E6C8; --dead:#98A2A8;
+    --fault:#6E2F2A; --fault-soft:#F2E6E3;
+    --shadow:0 1px 0 rgba(20,24,29,.05), 0 8px 24px -18px rgba(20,24,29,.5);
+  }
+  @media (prefers-color-scheme: dark){
+    :root:not([data-theme="light"]){
+      --ground:#14181A; --panel:#1C2124; --ink:#E7ECEC; --soft:#98A3A8;
+      --rule:#394246; --rule-soft:#2A3134;
+      --live:#F0A63A; --live-soft:#3A2C12; --dead:#5C666B;
+      --fault:#E08C82; --fault-soft:#3A2320;
+      --shadow:0 1px 0 rgba(0,0,0,.3), 0 8px 24px -18px #000;
+    }
+  }
+  :root[data-theme="dark"]{
+    --ground:#14181A; --panel:#1C2124; --ink:#E7ECEC; --soft:#98A3A8;
+    --rule:#394246; --rule-soft:#2A3134;
+    --live:#F0A63A; --live-soft:#3A2C12; --dead:#5C666B;
+    --fault:#E08C82; --fault-soft:#3A2320;
+    --shadow:0 1px 0 rgba(0,0,0,.3), 0 8px 24px -18px #000;
+  }
+  *{box-sizing:border-box}
+  [hidden]{display:none!important}
+  body{margin:0;background:var(--ground);color:var(--ink);
+       font-family:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+       font-size:16px;line-height:1.6;-webkit-font-smoothing:antialiased;
+       -webkit-text-size-adjust:100%;text-size-adjust:100%}
+  .wrap{max-width:1000px;margin:0 auto;padding:2.5rem 1.25rem 5rem}
+  .eyebrow{font-family:"Barlow Semi Condensed",sans-serif;font-weight:600;
+           text-transform:uppercase;letter-spacing:.14em;font-size:.8rem;color:var(--soft);margin:0 0 .4rem}
+  h1{font-family:"Barlow Semi Condensed",sans-serif;font-weight:700;font-size:2.9rem;
+     line-height:1.05;margin:0 0 .6rem;letter-spacing:-.01em;text-wrap:balance}
+  .lede{max-width:66ch;color:var(--soft);margin:0 0 2rem}
+  .station{background:var(--panel);border:1px solid var(--rule);border-radius:4px;
+           box-shadow:var(--shadow);margin:0 0 1.75rem;overflow:hidden}
+  .station > header{display:flex;align-items:baseline;gap:.9rem;padding:1rem 1.35rem;
+                    border-bottom:1px solid var(--rule-soft);flex-wrap:wrap}
+  .station h2{font-family:"Barlow Semi Condensed",sans-serif;font-weight:600;font-size:1.5rem;
+              margin:0;letter-spacing:.01em}
+  .station .sub{margin-left:auto;font-size:.85rem;color:var(--soft);text-align:right}
+  .body{padding:1.35rem}
+  .stage{width:100%;overflow-x:auto;background:var(--panel);border-radius:3px}
+  svg{display:block;margin:0 auto;max-width:100%;height:auto}
+  .ctlgrp{margin:0 0 1.25rem}
+  .ctlgrp:last-child{margin-bottom:0}
+  .ctlgrp .caption{display:block;font-family:"Barlow Semi Condensed",sans-serif;font-weight:600;
+                    font-size:.72rem;letter-spacing:.1em;text-transform:uppercase;color:var(--soft);
+                    margin:0 0 .5rem}
+  .ctlrow{display:flex;flex-wrap:wrap;gap:.6rem 1.6rem;align-items:center}
+  .btnpair{display:inline-flex;border:1.5px solid var(--rule);border-radius:3px;overflow:hidden}
+  .btnpair button{border:none;border-radius:0;margin:0}
+  .btnpair button+button{border-left:1.5px solid var(--rule)}
+  button{font-family:"Barlow Semi Condensed",sans-serif;font-weight:600;font-size:.95rem;
+         letter-spacing:.05em;text-transform:uppercase;cursor:pointer;
+         background:var(--panel);color:var(--ink);border:1.5px solid var(--rule);
+         border-radius:3px;padding:.5rem 1rem;transition:background .12s,border-color .12s}
+  button:hover{border-color:var(--live)}
+  button:focus-visible{outline:2px solid var(--live);outline-offset:2px}
+  button[aria-pressed="true"]{background:var(--live-soft);border-color:var(--live);color:var(--ink)}
+  .hint{font-size:.9rem;color:var(--soft);margin:.9rem 0 0;max-width:70ch}
+  .exprline{font-family:"IBM Plex Mono",monospace;font-size:1.1rem;margin:0 0 1.5rem;
+            display:flex;flex-wrap:wrap;gap:.6rem;align-items:baseline}
+  .exprline .tag{font-family:"Barlow Semi Condensed",sans-serif;font-weight:600;font-size:.72rem;
+                 letter-spacing:.1em;text-transform:uppercase;color:var(--soft)}
+  .exprline .val{font-weight:600}
+  table.truth{width:100%;max-width:480px;border-collapse:collapse;margin:0;
+              font-family:"IBM Plex Mono",monospace;font-size:.92rem}
+  table.truth th,table.truth td{padding:.45rem .8rem;text-align:center;border-bottom:1px solid var(--rule-soft)}
+  table.truth th{font-family:"Barlow Semi Condensed",sans-serif;text-transform:uppercase;
+                 letter-spacing:.08em;font-size:.72rem;color:var(--soft);font-weight:600}
+  table.truth tr.current{background:var(--live-soft)}
+  table.truth td.yout{font-weight:600}
+  table.truth td.yout.on{color:var(--live)}
+  footer{margin-top:2.5rem;padding-top:1.25rem;border-top:1px solid var(--rule);
+         font-size:.85rem;color:var(--soft);max-width:70ch}
+  .wire{stroke:var(--dead);stroke-width:3;fill:none;transition:stroke .16s}
+  .wire.hot{stroke:var(--live)}
+  .part{stroke:var(--ink);fill:none;stroke-width:2}
+  .fill{fill:var(--panel);stroke:var(--ink);stroke-width:2}
+  .lbl{font-family:"Barlow Semi Condensed",sans-serif;font-size:14px;font-weight:600;fill:var(--ink)}
+  .tiny{font-family:"IBM Plex Mono",monospace;font-size:12px;fill:var(--soft)}
+  .lamp{fill:var(--panel);stroke:var(--ink);stroke-width:2;transition:fill .16s}
+  .lamp.on{fill:var(--live)}
+  .gate{fill:var(--panel);stroke:var(--ink);stroke-width:2}
+  .bub{fill:var(--panel);stroke:var(--ink);stroke-width:2}
+  .ladtpl{transition:opacity .18s ease}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <p class="eyebrow">EET 2410 &middot; Mechatronics I</p>
+  <h1>Tri-View Rung Builder</h1>
+  <p class="lede">One rung, three pictures of it. Change the wiring in the control strip and the truth
+    table, the ladder, and the Function Block Diagram all move together, because they were never three
+    different things, only three ways of drawing the same one. Toggle A, B, and C to trace a single
+    combination through all three at once.</p>
+
+  <section class="station">
+    <header><h2>Change the rung</h2></header>
+    <div class="body">
+      <div class="ctlgrp">
+        <span class="caption">A and B combine with</span>
+        <div class="ctlrow">
+          <div class="btnpair">
+            <button id="op1and" aria-pressed="true">AND (series)</button>
+            <button id="op1or" aria-pressed="false">OR (parallel)</button>
+          </div>
+        </div>
+      </div>
+      <div class="ctlgrp">
+        <span class="caption">then combines with C using</span>
+        <div class="ctlrow">
+          <div class="btnpair">
+            <button id="op2and" aria-pressed="true">AND (series)</button>
+            <button id="op2or" aria-pressed="false">OR (parallel)</button>
+          </div>
+        </div>
+      </div>
+      <div class="ctlgrp">
+        <span class="caption">Contact type, each input</span>
+        <div class="ctlrow">
+          <button id="invA" aria-pressed="false">A: NO</button>
+          <button id="invB" aria-pressed="false">B: NO</button>
+          <button id="invC" aria-pressed="false">C: NO</button>
+        </div>
+      </div>
+      <div class="ctlgrp">
+        <span class="caption">Trace one input combination</span>
+        <div class="ctlrow">
+          <button id="valA" aria-pressed="false">A: 0</button>
+          <button id="valB" aria-pressed="false">B: 0</button>
+          <button id="valC" aria-pressed="false">C: 0</button>
+        </div>
+      </div>
+      <div class="exprline" style="margin:1.25rem 0 0"><span class="tag">Y</span><span id="expr" class="val">=</span></div>
+    </div>
+  </section>
+
+  <section class="station">
+    <header><h2>Truth table</h2><span class="sub">all eight rows, always current</span></header>
+    <div class="body">
+      <table class="truth" id="truth">
+        <thead><tr><th>A</th><th>B</th><th>C</th><th>Y</th></tr></thead>
+        <tbody>
+          <tr data-a="0" data-b="0" data-c="0"><td>0</td><td>0</td><td>0</td><td class="yout"></td></tr>
+          <tr data-a="0" data-b="0" data-c="1"><td>0</td><td>0</td><td>1</td><td class="yout"></td></tr>
+          <tr data-a="0" data-b="1" data-c="0"><td>0</td><td>1</td><td>0</td><td class="yout"></td></tr>
+          <tr data-a="0" data-b="1" data-c="1"><td>0</td><td>1</td><td>1</td><td class="yout"></td></tr>
+          <tr data-a="1" data-b="0" data-c="0"><td>1</td><td>0</td><td>0</td><td class="yout"></td></tr>
+          <tr data-a="1" data-b="0" data-c="1"><td>1</td><td>0</td><td>1</td><td class="yout"></td></tr>
+          <tr data-a="1" data-b="1" data-c="0"><td>1</td><td>1</td><td>0</td><td class="yout"></td></tr>
+          <tr data-a="1" data-b="1" data-c="1"><td>1</td><td>1</td><td>1</td><td class="yout"></td></tr>
+        </tbody>
+      </table>
+      <p class="hint">The highlighted row is whatever A, B, C you set above. Change the rung and every
+        row recomputes, not just the one you are looking at.</p>
+    </div>
+  </section>
+
+  <section class="station">
+    <header><h2>Ladder</h2><span class="sub">one rung, one coil</span></header>
+    <div class="body">
+      <div class="stage">
+        <svg id="ladsvg" viewBox="0 0 640 300" role="img" aria-label="A ladder rung combining contacts A, B, and C into one coil Y">
+          <line x1="50" y1="30" x2="50" y2="270" stroke="var(--ink)" stroke-width="3"/>
+          <line x1="600" y1="30" x2="600" y2="270" stroke="var(--ink)" stroke-width="3"/>
+          <text x="50" y="20" text-anchor="middle" class="lbl">L1</text>
+          <text x="600" y="20" text-anchor="middle" class="lbl">L2</text>
+          <path id="ladcoil" d="M500,160 a17,17 0 0 1 34,0 M500,160 a17,17 0 0 0 34,0" fill="none" stroke="var(--dead)" stroke-width="3"/>
+          <text x="517" y="136" text-anchor="middle" class="lbl">Y</text>
+          <path id="ladWOut" class="wire" d="M534,160 H600"/>
+
+          <!-- SS: all three in series -->
+          <g id="tpl-and-and" class="ladtpl">
+            <path class="wire hot" d="M50,160 H140"/>
+            <g class="part"><line x1="140" y1="142" x2="140" y2="178"/><line x1="176" y1="142" x2="176" y2="178"/></g>
+            <text x="158" y="136" text-anchor="middle" class="lbl">A</text>
+            <text id="ntA1" x="158" y="196" text-anchor="middle" class="tiny">NO</text>
+            <path id="ss-wA" class="wire" d="M176,160 H220"/>
+            <g class="part"><line x1="220" y1="142" x2="220" y2="178"/><line x1="256" y1="142" x2="256" y2="178"/></g>
+            <text x="238" y="136" text-anchor="middle" class="lbl">B</text>
+            <text id="ntB1" x="238" y="196" text-anchor="middle" class="tiny">NO</text>
+            <path id="ss-wB" class="wire" d="M256,160 H300"/>
+            <g class="part"><line x1="300" y1="142" x2="300" y2="178"/><line x1="336" y1="142" x2="336" y2="178"/></g>
+            <text x="318" y="136" text-anchor="middle" class="lbl">C</text>
+            <text id="ntC1" x="318" y="196" text-anchor="middle" class="tiny">NO</text>
+            <path id="ss-wC" class="wire" d="M336,160 H460"/>
+          </g>
+
+          <!-- PP: all three in parallel -->
+          <g id="tpl-or-or" class="ladtpl" hidden>
+            <path class="wire hot" d="M50,160 H90"/>
+            <line x1="90" y1="90" x2="90" y2="230" stroke="var(--ink)" stroke-width="3"/>
+            <path class="wire hot" d="M90,90 H130"/>
+            <g class="part"><line x1="130" y1="72" x2="130" y2="108"/><line x1="166" y1="72" x2="166" y2="108"/></g>
+            <text x="148" y="66" text-anchor="middle" class="lbl">A</text>
+            <text id="ntA2" x="148" y="126" text-anchor="middle" class="tiny">NO</text>
+            <path id="pp-wA" class="wire" d="M166,90 H380"/>
+            <path class="wire hot" d="M90,160 H130"/>
+            <g class="part"><line x1="130" y1="142" x2="130" y2="178"/><line x1="166" y1="142" x2="166" y2="178"/></g>
+            <text x="148" y="136" text-anchor="middle" class="lbl">B</text>
+            <text id="ntB2" x="148" y="196" text-anchor="middle" class="tiny">NO</text>
+            <path id="pp-wB" class="wire" d="M166,160 H380"/>
+            <path class="wire hot" d="M90,230 H130"/>
+            <g class="part"><line x1="130" y1="212" x2="130" y2="248"/><line x1="166" y1="212" x2="166" y2="248"/></g>
+            <text x="148" y="206" text-anchor="middle" class="lbl">C</text>
+            <text id="ntC2" x="148" y="266" text-anchor="middle" class="tiny">NO</text>
+            <path id="pp-wC" class="wire" d="M166,230 H380"/>
+            <line x1="380" y1="90" x2="380" y2="230" stroke="var(--ink)" stroke-width="3"/>
+            <path id="pp-wOut" class="wire" d="M380,160 H460"/>
+          </g>
+
+          <!-- SP: (A series B) parallel C -->
+          <g id="tpl-and-or" class="ladtpl" hidden>
+            <path class="wire hot" d="M50,160 H90"/>
+            <line x1="90" y1="100" x2="90" y2="220" stroke="var(--ink)" stroke-width="3"/>
+            <path class="wire hot" d="M90,100 H130"/>
+            <g class="part"><line x1="130" y1="82" x2="130" y2="118"/><line x1="166" y1="82" x2="166" y2="118"/></g>
+            <text x="148" y="76" text-anchor="middle" class="lbl">A</text>
+            <text id="ntA3" x="148" y="136" text-anchor="middle" class="tiny">NO</text>
+            <path id="sp-wA" class="wire" d="M166,100 H210"/>
+            <g class="part"><line x1="210" y1="82" x2="210" y2="118"/><line x1="246" y1="82" x2="246" y2="118"/></g>
+            <text x="228" y="76" text-anchor="middle" class="lbl">B</text>
+            <text id="ntB3" x="228" y="136" text-anchor="middle" class="tiny">NO</text>
+            <path id="sp-wB" class="wire" d="M246,100 H380"/>
+            <path class="wire hot" d="M90,220 H130"/>
+            <g class="part"><line x1="130" y1="202" x2="130" y2="238"/><line x1="166" y1="202" x2="166" y2="238"/></g>
+            <text x="148" y="196" text-anchor="middle" class="lbl">C</text>
+            <text id="ntC3" x="148" y="256" text-anchor="middle" class="tiny">NO</text>
+            <path id="sp-wC" class="wire" d="M166,220 H380"/>
+            <line x1="380" y1="100" x2="380" y2="220" stroke="var(--ink)" stroke-width="3"/>
+            <path id="sp-wOut" class="wire" d="M380,160 H460"/>
+          </g>
+
+          <!-- PS: (A parallel B) series C -->
+          <g id="tpl-or-and" class="ladtpl" hidden>
+            <path class="wire hot" d="M50,160 H90"/>
+            <line x1="90" y1="100" x2="90" y2="220" stroke="var(--ink)" stroke-width="3"/>
+            <path class="wire hot" d="M90,100 H130"/>
+            <g class="part"><line x1="130" y1="82" x2="130" y2="118"/><line x1="166" y1="82" x2="166" y2="118"/></g>
+            <text x="148" y="76" text-anchor="middle" class="lbl">A</text>
+            <text id="ntA4" x="148" y="136" text-anchor="middle" class="tiny">NO</text>
+            <path id="ps-wA" class="wire" d="M166,100 H280"/>
+            <path class="wire hot" d="M90,220 H130"/>
+            <g class="part"><line x1="130" y1="202" x2="130" y2="238"/><line x1="166" y1="202" x2="166" y2="238"/></g>
+            <text x="148" y="196" text-anchor="middle" class="lbl">B</text>
+            <text id="ntB4" x="148" y="256" text-anchor="middle" class="tiny">NO</text>
+            <path id="ps-wB" class="wire" d="M166,220 H280"/>
+            <line x1="280" y1="100" x2="280" y2="220" stroke="var(--ink)" stroke-width="3"/>
+            <path id="ps-wM" class="wire" d="M280,160 H320"/>
+            <g class="part"><line x1="320" y1="142" x2="320" y2="178"/><line x1="356" y1="142" x2="356" y2="178"/></g>
+            <text x="338" y="136" text-anchor="middle" class="lbl">C</text>
+            <text id="ntC4" x="338" y="196" text-anchor="middle" class="tiny">NO</text>
+            <path id="ps-wOut" class="wire" d="M356,160 H460"/>
+          </g>
+        </svg>
+      </div>
+      <p class="hint">Series is AND, parallel is OR, and a normally closed contact is the same as a
+        normally open contact with a NOT in front of it. Nothing here is a new rule, it is the two rules
+        from tonight's notes, run twice.</p>
+    </div>
+  </section>
+
+  <section class="station">
+    <header><h2>Function Block Diagram</h2><span class="sub">two gates, cascaded</span></header>
+    <div class="body">
+      <div class="stage">
+        <svg id="fbdsvg" viewBox="0 0 640 260" role="img" aria-label="Two cascaded gate blocks combining A, B, and C into output Y">
+          <circle id="fbdlampA" class="lamp" cx="44" cy="60" r="9"/>
+          <text x="44" y="36" text-anchor="middle" class="lbl">A</text>
+          <path id="fbdwAraw" class="wire" d="M60,60 H140"/>
+          <circle id="fbdbubA" class="bub" cx="152" cy="60" r="6" hidden/>
+          <path id="fbdwApost" class="wire" d="M161,60 H180"/>
+
+          <circle id="fbdlampB" class="lamp" cx="44" cy="140" r="9"/>
+          <text x="44" y="164" text-anchor="middle" class="lbl">B</text>
+          <path id="fbdwBraw" class="wire" d="M60,140 H140"/>
+          <circle id="fbdbubB" class="bub" cx="152" cy="140" r="6" hidden/>
+          <path id="fbdwBpost" class="wire" d="M161,140 H180"/>
+
+          <path id="fbdgate1and" class="gate" d="M180,40 H240 A60,60 0 0 1 240,160 H180 Z"/>
+          <text id="fbdg1txt" x="215" y="105" text-anchor="middle" class="tiny">AND</text>
+
+          <path id="fbdwM" class="wire" d="M300,100 H330 V120 H380"/>
+          <text x="345" y="112" text-anchor="middle" class="tiny">M</text>
+
+          <circle id="fbdlampC" class="lamp" cx="44" cy="200" r="9"/>
+          <text x="44" y="224" text-anchor="middle" class="lbl">C</text>
+          <path id="fbdwCraw" class="wire" d="M60,200 H340"/>
+          <circle id="fbdbubC" class="bub" cx="352" cy="200" r="6" hidden/>
+          <path id="fbdwCpost" class="wire" d="M361,200 H380"/>
+
+          <path id="fbdgate2and" class="gate" d="M380,100 H440 A60,60 0 0 1 440,220 H380 Z"/>
+          <text id="fbdg2txt" x="415" y="165" text-anchor="middle" class="tiny">AND</text>
+
+          <path id="fbdwOut" class="wire" d="M500,160 H560"/>
+          <circle id="fbdlampY" class="lamp" cx="560" cy="160" r="9"/>
+          <text x="560" y="136" text-anchor="middle" class="lbl">Y</text>
+        </svg>
+      </div>
+      <p class="hint">Same two rules again, drawn a third way: series and parallel become AND and OR
+        blocks, and a normally closed contact becomes a bubble on the input line. The wiring never
+        changed, only the pen.</p>
+    </div>
+  </section>
+
+  <footer>
+    Built for EET 2410 Mechatronics I, University of Toledo. This is one fixed two-level shape, (A op B)
+    op C, matching the grouped worked conversions in tonight's notes. It is not a general truth-table
+    editor: not every eight-row table can be built from two two-input gates, so the truth table here is a
+    reading, not an independent input. Change the rung with the controls above and read the table, the
+    ladder, and the FBD off it together. Companion to session 6, Boolean algebra and the engineering
+    process.
+  </footer>
+</div>
+
+<script>
+(function(){
+  var $=function(id){return document.getElementById(id)};
+  var state={op1:'and',op2:'and',invA:false,invB:false,invC:false,A:0,B:0,C:0};
+
+  function computeRow(a,b,c){
+    var la = state.invA ? (a?0:1) : a;
+    var lb = state.invB ? (b?0:1) : b;
+    var lc = state.invC ? (c?0:1) : c;
+    var m = state.op1==='and' ? (la&&lb) : (la||lb);
+    var y = state.op2==='and' ? (m&&lc) : (m||lc);
+    return {la:la,lb:lb,lc:lc,m:m,y:y};
+  }
+
+  function render(){
+    $('op1and').setAttribute('aria-pressed', state.op1==='and');
+    $('op1or').setAttribute('aria-pressed', state.op1==='or');
+    $('op2and').setAttribute('aria-pressed', state.op2==='and');
+    $('op2or').setAttribute('aria-pressed', state.op2==='or');
+    $('invA').setAttribute('aria-pressed', state.invA);
+    $('invA').textContent = 'A: ' + (state.invA ? 'NC' : 'NO');
+    $('invB').setAttribute('aria-pressed', state.invB);
+    $('invB').textContent = 'B: ' + (state.invB ? 'NC' : 'NO');
+    $('invC').setAttribute('aria-pressed', state.invC);
+    $('invC').textContent = 'C: ' + (state.invC ? 'NC' : 'NO');
+    $('valA').setAttribute('aria-pressed', !!state.A);
+    $('valA').textContent = 'A: ' + state.A;
+    $('valB').setAttribute('aria-pressed', !!state.B);
+    $('valB').textContent = 'B: ' + state.B;
+    $('valC').setAttribute('aria-pressed', !!state.C);
+    $('valC').textContent = 'C: ' + state.C;
+
+    var la=state.invA?'NOT A':'A', lb=state.invB?'NOT B':'B', lc=state.invC?'NOT C':'C';
+    var op1s=state.op1==='and'?'AND':'OR', op2s=state.op2==='and'?'AND':'OR';
+    var cur = computeRow(state.A,state.B,state.C);
+    $('expr').textContent = '= (' + la + ' ' + op1s + ' ' + lb + ') ' + op2s + ' ' + lc + '  =  ' + cur.y;
+
+    // truth table
+    document.querySelectorAll('#truth tr[data-a]').forEach(function(tr){
+      var a=+tr.getAttribute('data-a'), b=+tr.getAttribute('data-b'), c=+tr.getAttribute('data-c');
+      var r = computeRow(a,b,c);
+      var cell = tr.querySelector('.yout');
+      cell.textContent = r.y;
+      cell.classList.toggle('on', !!r.y);
+      tr.classList.toggle('current', a===state.A && b===state.B && c===state.C);
+    });
+
+    // NO/NC labels on every ladder template
+    ['1','2','3','4'].forEach(function(n){
+      var elA=$('ntA'+n), elB=$('ntB'+n), elC=$('ntC'+n);
+      if(elA) elA.textContent = state.invA ? 'NC' : 'NO';
+      if(elB) elB.textContent = state.invB ? 'NC' : 'NO';
+      if(elC) elC.textContent = state.invC ? 'NC' : 'NO';
+    });
+
+    // pick ladder template
+    var key = 'tpl-'+state.op1+'-'+state.op2;
+    ['tpl-and-and','tpl-or-or','tpl-and-or','tpl-or-and'].forEach(function(id){
+      if(id!==key){ $(id).setAttribute('hidden',''); } else { $(id).removeAttribute('hidden'); }
+    });
+
+    // ladder wire coloring, per active template
+    if(key==='tpl-and-and'){
+      $('ss-wA').classList.toggle('hot', !!cur.la);
+      $('ss-wB').classList.toggle('hot', !!(cur.la&&cur.lb));
+      $('ss-wC').classList.toggle('hot', !!cur.y);
+    } else if(key==='tpl-or-or'){
+      $('pp-wA').classList.toggle('hot', !!cur.la);
+      $('pp-wB').classList.toggle('hot', !!cur.lb);
+      $('pp-wC').classList.toggle('hot', !!cur.lc);
+      $('pp-wOut').classList.toggle('hot', !!cur.y);
+    } else if(key==='tpl-and-or'){
+      $('sp-wA').classList.toggle('hot', !!cur.la);
+      $('sp-wB').classList.toggle('hot', !!cur.m);
+      $('sp-wC').classList.toggle('hot', !!cur.lc);
+      $('sp-wOut').classList.toggle('hot', !!cur.y);
+    } else {
+      $('ps-wA').classList.toggle('hot', !!cur.la);
+      $('ps-wB').classList.toggle('hot', !!cur.lb);
+      $('ps-wM').classList.toggle('hot', !!cur.m);
+      $('ps-wOut').classList.toggle('hot', !!cur.y);
+    }
+    $('ladWOut').classList.toggle('hot', !!cur.y);
+    $('ladcoil').setAttribute('stroke', cur.y ? 'var(--live)' : 'var(--dead)');
+
+    // FBD
+    $('fbdg1txt').textContent = op1s;
+    $('fbdgate1and').setAttribute('d', state.op1==='and'
+      ? 'M180,40 H240 A60,60 0 0 1 240,160 H180 Z'
+      : 'M180,40 Q220,100 180,160 Q260,150 300,100 Q260,50 180,40 Z');
+    $('fbdg2txt').textContent = op2s;
+    $('fbdgate2and').setAttribute('d', state.op2==='and'
+      ? 'M380,100 H440 A60,60 0 0 1 440,220 H380 Z'
+      : 'M380,100 Q420,160 380,220 Q460,210 500,160 Q460,110 380,100 Z');
+
+    $('fbdlampA').classList.toggle('on', !!state.A);
+    $('fbdlampB').classList.toggle('on', !!state.B);
+    $('fbdlampC').classList.toggle('on', !!state.C);
+    $('fbdlampY').classList.toggle('on', !!cur.y);
+    $('fbdwAraw').classList.toggle('hot', !!state.A);
+    $('fbdwBraw').classList.toggle('hot', !!state.B);
+    $('fbdwCraw').classList.toggle('hot', !!state.C);
+    $('fbdwApost').classList.toggle('hot', !!cur.la);
+    $('fbdwBpost').classList.toggle('hot', !!cur.lb);
+    $('fbdwCpost').classList.toggle('hot', !!cur.lc);
+    $('fbdwM').classList.toggle('hot', !!cur.m);
+    $('fbdwOut').classList.toggle('hot', !!cur.y);
+    ['A','B','C'].forEach(function(k){
+      var el=$('fbdbub'+k), on=state['inv'+k];
+      if(on){ el.removeAttribute('hidden'); } else { el.setAttribute('hidden',''); }
+    });
+  }
+
+  $('op1and').addEventListener('click',function(){state.op1='and';render();});
+  $('op1or').addEventListener('click',function(){state.op1='or';render();});
+  $('op2and').addEventListener('click',function(){state.op2='and';render();});
+  $('op2or').addEventListener('click',function(){state.op2='or';render();});
+  $('invA').addEventListener('click',function(){state.invA=!state.invA;render();});
+  $('invB').addEventListener('click',function(){state.invB=!state.invB;render();});
+  $('invC').addEventListener('click',function(){state.invC=!state.invC;render();});
+  $('valA').addEventListener('click',function(){state.A=state.A?0:1;render();});
+  $('valB').addEventListener('click',function(){state.B=state.B?0:1;render();});
+  $('valC').addEventListener('click',function(){state.C=state.C?0:1;render();});
+
+  render();
+})();
+</script>
+
+</body>
+</html>
